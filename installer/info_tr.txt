@@ -1,0 +1,13 @@
+﻿Phevy Battery
+
+Kablosuz mouse ve kulaklıklarınızın pil seviyesini, kalan kullanım süresi tahminini ve pil sağlığını görev çubuğunda ve sistem tepsisinde gösterir.
+
+Pil motoru hakkında
+
+2.4 GHz dongle'lı cihazların okunması için Phevy Battery, krisgfx tarafından geliştirilen BatteryHub'ı (https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) kullanır. BatteryHub, "engine" klasörüne hiç değiştirilmeden, ayrı bir program olarak kurulur.
+
+BatteryHub özgür bir yazılımdır ve GNU Genel Kamu Lisansı v3.0 (veya sonraki sürümleri) ile lisanslanmıştır: bu lisans koşullarında kullanabilir, paylaşabilir ve değiştirebilirsiniz. Lisans metni engine\LICENSE.txt dosyasında, kaynak kodunun nereden alınacağı engine\ENGINE_SOURCE.txt dosyasındadır. BatteryHub, HeadsetControl'ü içerir (engine\THIRD_PARTY_NOTICES.txt).
+
+Phevy Battery, BatteryHub ile yalnızca belgelenmiş komut satırı çıktısı (--json) ve durum dosyası üzerinden konuşur; BatteryHub kodu içermez. Bluetooth kulaklıklar Phevy Battery'nin kendi koduyla, doğrudan Windows'tan okunur.
+
+Kurulum yönetici izni istemez ve yalnızca sizin kullanıcı hesabınıza yapılır.
