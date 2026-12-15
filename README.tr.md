@@ -13,11 +13,22 @@ Kablosuz mouse ve kulaklıkların (2.4 GHz dongle ve Bluetooth) pil seviyesini, 
   (%40'ta turuncu, %20'de kırmızı, şarjda mavi ve ⚡). Tıklayınca panel açılır, sağ tıklayınca menü gelir.
   Windows 10'da uygulama düğmeleri widget'ın altına girmesin diye görev listesi daraltılır, çıkışta eski
   hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir.
+- **Dört widget stili**, Ayarlar > Görünüm'de canlı önizlemeyle seçilir: Klasik (yüzde ve altında çubuk),
+  Kompakt (renkli yüzde), Halka (dolan halka) ve Pil (dolan küçük pil). İsteğe bağlı rozet, her ikonun
+  köşesinde cihazın nasıl bağlı olduğunu gösterir (Bluetooth ya da USB alıcı).
+
+  ![widget stilleri](docs/styles.png)
 - **Hover kartı:** widget'ta bir cihazın üzerine gelince yumuşak geçişle bir kart açılır: büyük yüzde ve
   durum etiketi, gradyanlı pil çubuğu, **Kalan / Pil sağlığı / Tam şarj** kutucukları, bu tempoyla kaç gün
   yeteceği, şarj döngüsü sayısı ve ızgaralı **son 24 saat** grafiği (şarj anları mavi).
-- **Kalan süre tahmini:** "≈ 5 sa 20 dk kullanım · ≈ 2 gün yeter". Uygulama cihazın gerçek kullanımından
-  öğrenir: önce o cihazın geçmiş ortalamasını kullanır, pil boşaldıkça mevcut şarja daha çok güvenir.
+- **Güven aralıklı kalan süre tahmini:** "5–6 sa kullanım · bitiş Perşembe 15:00". Tüketim hızı, mevcut
+  şarj ile cihazın geçmişinin, her birinin ne kadar güvenilir olduğuna göre ağırlıklandırılmasıyla bulunur;
+  aralık (~%80) günlerinin birbirinden ne kadar farklı olduğundan hesaplanır ve öğrendikçe daralır.
+- **Kullanım alışkanlığı:** uygulama her cihazı haftanın hangi saatlerinde kullandığını öğrenir ve kalan
+  kullanımı bu takvime yayarak yalnızca kaç saat kaldığını değil, **ne zaman biteceğini** söyler. Simüle
+  edilmiş geçmişler üzerindeki geriye dönük testlerde (mesai haftaları, günden güne ±%10–30 fark) bitiş anı,
+  haftalık ortalamaya göre 5–15 kat daha isabetli çıktı (medyan hata 12–13 sa yerine 0,8–2,6 sa) ve aralık
+  gerçek bitişi yaklaşık %80 oranında kapsadı. Düşük pil uyarıları aralığın erken ucunu kullanır.
 - **Şarj süresi:** "Dolmasına ≈ 40 dk".
 - **Pil sağlığı:** tam bir şarjın bugün kaç saat kullanım verdiği, cihazı ilk tanıdığımız döneme göre
   karşılaştırılır ("Pil sağlığı %89 · tam şarj ≈ 41 sa · 15 döngü"). Hesap için 4 tam boşalma gerekir.
@@ -77,7 +88,8 @@ sürücülerimiz yalnızca standartlardan (Bluetooth, HID) ve üreticilerin resm
 | `src/bluetooth.*` | Kendi Bluetooth pil okuyucumuz (Hands-Free kulaklıklar) |
 | `src/settings.*` | Ayarların saklanması ve ayarlar penceresi |
 | `src/panel.*` | Açılır panel (GDI+) |
-| `src/taskbar.*` | Görev çubuğu widget'ı |
+| `src/taskbar.*` | Görev çubuğu widget'ı (görev çubuğuna yerleşim) |
+| `src/widget.*` | Cihazların çizimi: dört stil ve rozet (görev çubuğu ve önizleme aynı kodu kullanır) |
 | `src/hovercard.*` | Widget üzerine gelince açılan cihaz kartı |
 | `src/draw.*` | Ortak tema ve çizim yardımcıları |
 | `src/text.*` | Dil (Türkçe/İngilizce), süre ve sayı biçimleri |

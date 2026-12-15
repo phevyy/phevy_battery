@@ -13,11 +13,22 @@ of your wireless mice and headsets (2.4 GHz dongle and Bluetooth) on the taskbar
   40%, red at 20%, blue with ⚡ while charging). Click for the panel, right-click for the menu. On
   Windows 10 the task list is narrowed so app buttons never slide under the widget, and restored on exit.
   If BatteryHub's own widget is there too, it sits to its left.
+- **Four widget styles**, chosen in Settings > Appearance with a live preview: Classic (percentage with a
+  level bar), Compact (colored percentage), Ring (a ring that fills up) and Battery (a small battery). An
+  optional badge on each icon shows how the device is connected (Bluetooth or USB receiver).
+
+  ![widget styles](docs/styles.png)
 - **Hover card:** rest the mouse on a device in the widget and a card fades in: a big percentage with a
   status chip, a gradient level bar, **Remaining / Battery health / Full charge** tiles, how long it lasts
   at your pace, charge cycles and a **last 24 hours** chart with a grid (charging in blue).
-- **Remaining-use prediction:** "≈ 5 h 20 min of use · lasts ≈ 2 days". The app learns from how you actually
-  use each device: it starts from the device's own history and trusts the current charge more as it drains.
+- **Remaining-use prediction with a confidence range:** "5–6 h of use · runs out Thu 15:00". The drain rate
+  combines the current charge and the device's history, each weighted by how well it is known, and the
+  range (~80%) comes from how much your days differ from one another. It narrows as the app learns.
+- **Usage habits:** the app learns when you use each device, hour by hour across the week, and spreads the
+  remaining use over that calendar to tell **when** it will run out, not just how many hours are left. In
+  backtests on simulated histories (office weeks, ±10–30% day-to-day variation) the end time was 5–15×
+  closer than a plain weekly average (median error 0.8–2.6 h instead of 12–13 h), and the range held the
+  real end about 80% of the time. Low-battery alerts use the early end of the range.
 - **Time to full:** "Full in ≈ 40 min".
 - **Battery health:** how many hours of use a full charge gives today, compared with when the device was
   first learned ("Battery health 89% · full charge ≈ 41 h · 15 cycles"). Needs 4 full discharges.
@@ -79,7 +90,8 @@ drivers are written only from standards (Bluetooth, HID) and manufacturers' offi
 | `src/bluetooth.*` | Our Bluetooth battery reader (Hands-Free headsets) |
 | `src/settings.*` | Settings storage and the settings window |
 | `src/panel.*` | Pop-up panel (GDI+) |
-| `src/taskbar.*` | Taskbar widget |
+| `src/taskbar.*` | Taskbar widget (placement on the taskbar) |
+| `src/widget.*` | How devices are drawn: the four styles and the badge (shared by the taskbar and the preview) |
 | `src/hovercard.*` | Device card shown when hovering the widget |
 | `src/draw.*` | Shared theme and drawing helpers |
 | `src/text.*` | Language (English/Turkish), durations and number formats |
