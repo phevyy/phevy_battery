@@ -319,7 +319,8 @@ void Render()
         if (in.percent >= 100) remain = tx(L"Doldu", L"Full"), remainColor = t.blue;
         else if (in.toFullHours > 0) remain = L"≈ " + FormatHours(in.toFullHours), remainColor = t.text;
     }
-    else if (in.remainingHours > 0) remain = L"≈ " + FormatHours(in.remainingHours), remainColor = t.text;
+    else if (in.remainingHours > 0)
+        remain = FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi), remainColor = t.text;
     Tile(g, t, f, RectF(x0, ty, tw, th), remainLabel, remain, remainColor);
 
     std::wstring health;
@@ -340,9 +341,13 @@ void Render()
 
     // One line of context under the tiles.
     std::wstring note;
-    if (!in.charging && in.remainingDays > 0)
+    if (!in.charging && in.emptyAt > 0 && in.emptyAtLo > 0 && in.emptyAtHi > 0)
+        note = tx(L"Tahmini bitiş: ", L"Runs out: ") + FormatWhenRange(in.emptyAtLo, in.emptyAtHi, g_now);
+    else if (!in.charging && in.emptyAt > 0)
+        note = tx(L"Tahmini bitiş: ", L"Runs out: ") + FormatWhen(in.emptyAt, g_now);
+    else if (!in.charging && in.remainingDays > 0)
         note = tx(L"Bu tempoyla ≈ ", L"At this pace it lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
-    if (in.cycles >= 0.1)
+    if (in.cycles >= 0.1 && note.size() < 30) // the end time comes first; cycles only when there is room
         note += (note.empty() ? L"" : L" · ") + FormatDecimal(in.cycles, 1) + tx(L" şarj döngüsü", L" charge cycles");
     if (note.empty())
         note = in.healthPct < 0 ? tx(L"Tahminler kullandıkça netleşir", L"Predictions improve as you use it") : L"";

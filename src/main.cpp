@@ -246,13 +246,16 @@ void CheckAlerts(const panel::Row &r)
     }
     a.full = a.limit = false;
     bool lowLevel = in.percent <= g_settings.lowPercent;
-    bool lowTime = in.remainingHours > 0 && in.remainingHours <= g_settings.lowMinutes / 60.0;
+    // Use the early end of the range: better a reminder a little early than a dead mouse.
+    double soonest = in.remainingHoursLo > 0 ? in.remainingHoursLo : in.remainingHours;
+    bool lowTime = soonest > 0 && soonest <= g_settings.lowMinutes / 60.0;
     if ((lowLevel || lowTime) && !a.low)
     {
         a.low = true;
         std::wstring text = FormatPercent(in.percent);
         if (in.remainingHours > 0)
-            text += tx(L" · tahminen ≈ ", L" · about ") + FormatHours(in.remainingHours) + tx(L" kullanım kaldı", L" of use left");
+            text += tx(L" · tahminen ", L" · about ") + FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi) +
+                    tx(L" kullanım kaldı", L" of use left");
         Notify(name + tx(L" pili azalıyor", L" battery is low"), text + tx(L". Şarja takmayı unutma.", L". Time to charge it."));
     }
 }
@@ -271,7 +274,7 @@ void RebuildModel(bool alerts)
         panel::Row r;
         r.info = d.info;
         r.lastSeen = d.lastSeen;
-        r.insight = analytics::Analyze(d.samples, now);
+        r.insight = analytics::Analyze(d.samples, now, LocalOffsetSec());
         if (r.insight.percent < 0) r.insight.percent = d.info.percent;
         for (auto it = d.samples.rbegin(); it != d.samples.rend(); ++it)
         {
@@ -318,7 +321,8 @@ void RebuildModel(bool alerts)
         }
         std::wstring line = L"\n" + ShortName(r.info.name) + L": " + FormatPercent(r.insight.percent);
         if (r.insight.charging) line += L" ⚡";
-        else if (r.insight.remainingHours > 0) line += L" (≈" + FormatHours(r.insight.remainingHours) + L")";
+        else if (r.insight.remainingHours > 0)
+            line += L" (" + FormatHoursRange(r.insight.remainingHoursLo, r.insight.remainingHoursHi) + L")";
         if (tip.size() + line.size() < 127) tip += line;
         if (alerts) CheckAlerts(r);
     }

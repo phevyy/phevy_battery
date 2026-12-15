@@ -15,6 +15,14 @@ std::string Narrow(const std::wstring &wide);
 
 // "45 dk" / "45 min", "5 sa 20 dk" / "5 h 20 min"
 std::wstring FormatHours(double hours);
+// "4–6 sa" / "4–6 h", "40–55 dk", "45 dk – 1,5 sa"; "≈ 5 sa" when the range is narrow.
+std::wstring FormatHoursRange(double lo, double hi);
+// A moment, in local time, as people say it: "bugün 18:30" / "today 18:30", "yarın 09:00", "Perşembe 15:00"
+// / "Thu 15:00", "21 Ara 15:00" (rounded to half an hour).
+std::wstring FormatWhen(int64_t t, int64_t now);
+// "Perşembe 13:00–17:00", or "Çarşamba 16:00 – Perşembe 11:00" across days.
+std::wstring FormatWhenRange(int64_t lo, int64_t hi, int64_t now);
+int LocalOffsetSec(); // local time minus UTC, now
 // "1,5 gün" / "1.5 days"
 std::wstring FormatDays(double days);
 // "az önce" / "just now", "12 dk önce" / "12 min ago"

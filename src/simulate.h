@@ -3,6 +3,7 @@
 // while the PC is on, write on change or heartbeat, mark all when the PC goes off). Used by the unit
 // tests and by --demo.
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "model.h"
@@ -21,6 +22,11 @@ struct Config
     double chargePerHour = 60;
     int chargeAt = 15;             // plugged in at or below this level
     double startLevel = 100;
+    // Optional weekly schedule replacing onFromHour/onHoursPerDay: week[0] = Monday ... week[6] = Sunday,
+    // each a list of {fromHour, toHour} sessions (times are UTC, which the tests use as local time).
+    std::vector<std::vector<std::pair<double, double>>> week;
+    double jitter = 0;  // day-to-day usage intensity: each day drains faster or slower by up to this fraction
+    unsigned seed = 1;
 };
 
 struct Output

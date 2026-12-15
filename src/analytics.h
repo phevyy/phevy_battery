@@ -13,6 +13,11 @@
 //    prediction is available right after a charge and gets more personal as the battery drains.
 //  * Health compares how many active hours a full charge lasts now with what it lasted when we first
 //    learned the device ("hours per 100%"), over completed discharges that used at least 15%.
+//  * Usage habits: for each of the 168 hours of the week, how much of that hour the device is in use (recent
+//    weeks count more; while there are few weeks, the hour-of-day profile fills in). Spreading the remaining
+//    active hours over that calendar gives the time it runs out ("Thursday ~15:00").
+//  * Confidence: the remaining time comes with a range. Its width comes from how much the drain rate varies
+//    between use sessions, how much has been measured so far, and the level's reporting step.
 #include <cstdint>
 #include <vector>
 
@@ -34,6 +39,11 @@ struct Insight
     double remainingHours = -1;    // active hours left, -1 = unknown
     double remainingDays = -1;     // calendar days left (from the last week's real-life drain), -1 = unknown
     double fullChargeHours = -1;   // active hours a full charge lasts (100 / rate)
+    double remainingHoursLo = -1;  // ~80% range of remainingHours
+    double remainingHoursHi = -1;
+    int64_t emptyAt = -1;          // when it runs out, from the usage habits (unix time), -1 = unknown
+    int64_t emptyAtLo = -1, emptyAtHi = -1; // ... earliest / latest (from the range above)
+    bool habits = false;           // usage habits learned (emptyAt comes from them)
 
     // Charge
     double toFullHours = -1;       // -1 = unknown
@@ -44,15 +54,30 @@ struct Insight
     double cycles = 0;             // equivalent full cycles seen (total % discharged / 100)
 };
 
-Insight Analyze(const std::vector<Sample> &history, int64_t now);
+// tzOffsetSec: local time minus UTC, for the hour-of-week usage profile.
+Insight Analyze(const std::vector<Sample> &history, int64_t now, int tzOffsetSec = 0);
 
 // Helpers exposed for tests.
 struct Measured
 {
     double delta = 0; // percent fallen (discharge) or risen (charge) between transitions
     double hours = 0; // active hours between the first and last transition
+    int64_t start = 0; // when it started (runs only)
 };
 // Measures samples [first, last] (inclusive) of one charging state. sign = +1 for discharge, -1 for charge.
-Measured Measure(const std::vector<Sample> &s, size_t first, size_t last, int sign);
+// `runs` (optional) receives each uninterrupted stretch separately.
+Measured Measure(const std::vector<Sample> &s, size_t first, size_t last, int sign,
+                 std::vector<Measured> *runs = nullptr);
+
+// Share of each hour of the week (0 = Monday 00:00 local) the device is in active use.
+struct Profile
+{
+    double week[168] = {};
+    double hoursPerWeek = 0;
+    bool ok = false;
+};
+Profile UsageProfile(const std::vector<Sample> &history, int64_t now, int tzOffsetSec);
+// When `activeHours` of use will have passed, following the profile; -1 if not within 30 days.
+int64_t ProjectEmpty(const Profile &p, int64_t now, int tzOffsetSec, double activeHours);
 
 } // namespace analytics

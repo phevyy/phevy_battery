@@ -1,5 +1,6 @@
 // Unit tests: analytics on simulated device histories, JSON parsing of both engine formats.
 // Build and run: build.bat test
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -10,6 +11,7 @@
 #include <windows.h>
 #include "../src/simulate.h"
 #include "../src/source.h"
+#include "../src/text.h"
 
 static int g_failed = 0, g_passed = 0;
 
@@ -294,8 +296,146 @@ static void TestDoubtAfterRestart()
     CHECK(confirm && !d.info.asleep, "first unreadable reading after a restart must be confirmed, not dim the device");
 }
 
+// ---- usage habits and confidence -------------------------------------------------------------------
+
+static std::vector<std::vector<std::pair<double, double>>> OfficeWeek()
+{
+    // Monday..Sunday: office days with a lunch break, a short Wednesday, a bit of Saturday, no Sunday.
+    std::vector<std::pair<double, double>> day = {{9, 12}, {13, 18}};
+    return {day, day, {{9, 12}}, day, day, {{14, 17}}, {}};
+}
+
+static void TestHabitProjection()
+{
+    Sim c;
+    c.days = 35;
+    c.week = {{{9, 17}}, {{9, 17}}, {{9, 17}}, {{9, 17}}, {{9, 17}}, {}, {}};
+    sim::Output o = sim::Run(c);
+    // Monday 2026-02-02 08:00 (UTC, used as local time).
+    const int64_t monday8 = kStart + 32 * 86400 + 8 * 3600;
+    std::vector<Sample> part;
+    for (const Sample &x : o.samples)
+        if (x.t <= monday8) part.push_back(x);
+    analytics::Profile p = analytics::UsageProfile(part, monday8, 0);
+    CHECK(p.ok, "profile should be learned after 4 weeks");
+    CHECK(p.week[0 * 24 + 10] > 0.85 && p.week[5 * 24 + 10] < 0.05 && p.week[0 * 24 + 20] < 0.05,
+          "Mon 10:00 %.2f (in use), Sat 10:00 %.2f and Mon 20:00 %.2f (not)", p.week[10], p.week[130], p.week[20]);
+    // 10 hours of use left at Monday 08:00: Monday 09-17 (8 h) and Tuesday 09-11 -> Tuesday ~11:00.
+    int64_t at = analytics::ProjectEmpty(p, monday8, 0, 10);
+    double hoursAfterTue11 = (at - (monday8 + 27 * 3600)) / 3600.0;
+    CHECK(std::fabs(hoursAfterTue11) < 1, "runs out %.2f h away from Tuesday 11:00", hoursAfterTue11);
+    // Time zones: the same history seen from UTC+3 moves the profile by three hours.
+    analytics::Profile p3 = analytics::UsageProfile(part, monday8, 3 * 3600);
+    CHECK(p3.week[0 * 24 + 13] > 0.85 && p3.week[0 * 24 + 10] < 0.05, "UTC+3: 13:00 %.2f, 10:00 %.2f", p3.week[13],
+          p3.week[10]);
+}
+
+struct Backtest
+{
+    double medErrNew = 0, medErrOld = 0, coverage = 0, medWidth = 0;
+    int points = 0;
+};
+
+// Asks "what would we have predicted?" every 3 hours of the second half of a simulated history and
+// compares with when the device really ran out.
+static Backtest RunBacktest(int step, double jitter, unsigned seed)
+{
+    Sim c;
+    c.days = 70;
+    c.week = OfficeWeek();
+    c.jitter = jitter;
+    c.seed = seed;
+    c.step = step;
+    c.hoursPerCharge = c.hoursPerChargeEnd = 25;
+    c.chargeAt = 0; // "empty" = really empty, which is what the prediction is about
+    sim::Output o = sim::Run(c);
+    std::vector<double> errNew, errOld, widths;
+    int covered = 0;
+    for (int64_t now = kStart + 35 * 86400; now < o.end - 10 * 86400; now += 3 * 3600)
+    {
+        size_t n = 0;
+        while (n < o.samples.size() && o.samples[n].t <= now) ++n;
+        if (n == 0) continue;
+        const Sample &last = o.samples[n - 1];
+        if (last.charging || last.percent < 20 || last.percent > 95) continue;
+        int64_t truth = -1;
+        for (size_t i = n; i < o.samples.size(); ++i)
+            if (o.samples[i].charging) { truth = o.samples[i].t; break; }
+        if (truth < 0) continue;
+        std::vector<Sample> part(o.samples.begin(), o.samples.begin() + n);
+        analytics::Insight in = analytics::Analyze(part, now, 0);
+        if (in.emptyAt < 0 || in.remainingDays < 0) continue;
+        errNew.push_back(std::fabs(in.emptyAt - truth) / 3600.0);
+        errOld.push_back(std::fabs(now + in.remainingDays * 86400 - truth) / 3600.0);
+        if (in.emptyAtLo > 0 && in.emptyAtHi > 0)
+        {
+            if (truth >= in.emptyAtLo && truth <= in.emptyAtHi) ++covered;
+            widths.push_back((in.emptyAtHi - in.emptyAtLo) / 3600.0);
+        }
+    }
+    auto median = [](std::vector<double> v) {
+        if (v.empty()) return -1.0;
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+    };
+    Backtest b;
+    b.points = (int)errNew.size();
+    b.medErrNew = median(errNew);
+    b.medErrOld = median(errOld);
+    b.coverage = widths.empty() ? 0 : (double)covered / widths.size();
+    b.medWidth = median(widths);
+    return b;
+}
+
+static void TestBacktest()
+{
+    // Each family runs over several random weeks; one unlucky week says little, the family as a whole does.
+    struct Family { int step; double jitter; std::vector<unsigned> seeds; } families[] = {
+        {1, 0.3, {1, 2, 3, 4, 5, 6}}, {10, 0.3, {1, 2, 3, 4}}, {1, 0.1, {1, 2, 3, 4}}};
+    for (const Family &fam : families)
+    {
+        double sumOld = 0, sumNew = 0, sumCov = 0;
+        int points = 0;
+        for (unsigned seed : fam.seeds)
+        {
+            Backtest b = RunBacktest(fam.step, fam.jitter, seed);
+            printf("  backtest step=%d jitter=%.1f seed=%u: %d points, median error old %.1f h -> new %.1f h, "
+                   "range covers %.0f%% (median width %.1f h)\n",
+                   fam.step, fam.jitter, seed, b.points, b.medErrOld, b.medErrNew, b.coverage * 100, b.medWidth);
+            sumOld += b.medErrOld * b.points;
+            sumNew += b.medErrNew * b.points;
+            sumCov += b.coverage * b.points;
+            points += b.points;
+        }
+        double oldErr = sumOld / points, newErr = sumNew / points, cov = sumCov / points;
+        printf("  => step=%d jitter=%.1f: error old %.1f h -> new %.1f h, ~80%% range covers %.0f%%\n", fam.step,
+               fam.jitter, oldErr, newErr, cov * 100);
+        CHECK(points > 300, "too few backtest points: %d", points);
+        CHECK(newErr < oldErr * 0.6, "habits should clearly beat the weekly average: %.1f vs %.1f h", newErr, oldErr);
+        CHECK(cov >= 0.7 && cov <= 0.95, "range coverage %.0f%%, want about 80%%", cov * 100);
+    }
+}
+
+static void TestRangeText()
+{
+    SetLanguage(Lang::Tr);
+    CHECK(FormatHoursRange(4.3, 5.9) == L"4\u20136 sa", "4.3-5.9 h: %ls", FormatHoursRange(4.3, 5.9).c_str());
+    CHECK(FormatHoursRange(1.2, 2.4) == L"1\u20132,5 sa", "1.2-2.4 h: %ls", FormatHoursRange(1.2, 2.4).c_str());
+    CHECK(FormatHoursRange(5.4, 6.3) == L"5\u20136 sa", "5.4-6.3 h, not widened: %ls", FormatHoursRange(5.4, 6.3).c_str());
+    CHECK(FormatHoursRange(0.6, 0.9) == L"35\u201355 dk", "0.6-0.9 h: %ls", FormatHoursRange(0.6, 0.9).c_str());
+    CHECK(FormatHoursRange(10, 10.5).rfind(L"\u2248", 0) == 0, "narrow range shows one value: %ls",
+          FormatHoursRange(10, 10.5).c_str());
+    SetLanguage(Lang::En);
+    CHECK(FormatHoursRange(4.3, 5.9) == L"4\u20136 h", "en: %ls", FormatHoursRange(4.3, 5.9).c_str());
+    CHECK(FormatHoursRange(1.2, 2.4) == L"1\u20132.5 h", "en decimal: %ls", FormatHoursRange(1.2, 2.4).c_str());
+    SetLanguage(Lang::Tr);
+}
+
 int main()
 {
+    TestRangeText();
+    TestHabitProjection();
+    TestBacktest();
     TestDoubtAfterRestart();
     TestDoubtfulReading();
     TestHistoryAsleepGrace();

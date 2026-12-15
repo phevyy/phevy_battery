@@ -357,8 +357,10 @@ std::wstring PredictionText(const Row &r)
     }
     if (in.remainingHours > 0)
     {
-        std::wstring s = L"≈ " + FormatHours(in.remainingHours) + tx(L" kullanım", L" of use");
-        if (in.remainingDays > 0) s += tx(L" · ≈ ", L" · lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
+        std::wstring s = FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi) + tx(L" kullanım", L" of use");
+        // When it runs out, from the usage habits; until they are learned, the average days left.
+        if (in.emptyAt > 0) s += tx(L" · bitiş ", L" · runs out ") + FormatWhen(in.emptyAt, g_model->now);
+        else if (in.remainingDays > 0) s += tx(L" · ≈ ", L" · lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
         return s;
     }
     return tx(L"Kalan süre öğreniliyor — biraz kullanım gerekli", L"Learning the remaining time — needs a little use");
