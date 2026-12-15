@@ -20,6 +20,8 @@ struct Values
     int lowMinutes = 60;      // ... or when the predicted remaining use is this short
     bool limit80 = false;     // battery care: remind to unplug at 80%
     int pollMinutes = 5;      // engine read interval
+    int widgetStyle = 0;      // widget::Style: 0 classic, 1 compact, 2 ring, 3 battery
+    bool connBadge = true;    // Bluetooth / receiver badge on the taskbar icons
 };
 
 Values Load();

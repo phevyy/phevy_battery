@@ -300,14 +300,15 @@ void RebuildModel(bool alerts)
     int lowest = -1;
     bool lowestCharging = false;
     std::wstring tip = L"Phevy Battery";
-    std::vector<taskbar::Item> widget;
+    std::vector<taskbar::Item> bar;
     g_widgetKeys.clear();
     for (const auto &r : g_model.rows)
     {
         if (!r.info.connected || r.insight.percent < 0) continue;
-        if (widget.size() < 4 && !settings::HiddenOnTaskbar(r.info.key)) // tidy taskbar; the panel lists all
+        if (bar.size() < 4 && !settings::HiddenOnTaskbar(r.info.key)) // tidy taskbar; the panel lists all
         {
-            widget.push_back({r.info.kind, r.insight.percent, r.insight.charging, r.info.asleep});
+            bar.push_back({r.info.kind, r.insight.percent, r.insight.charging, r.info.asleep,
+                              widget::ConnFromVia(r.info.via)});
             g_widgetKeys.push_back(r.info.key);
         }
         if (lowest < 0 || r.insight.percent < lowest)
@@ -322,7 +323,7 @@ void RebuildModel(bool alerts)
         if (alerts) CheckAlerts(r);
     }
     TrayUpdate(tip, lowest, lowestCharging);
-    taskbar::SetItems(widget);
+    taskbar::SetItems(bar);
     settings::UpdateDevices(SettingsDevices(), now);
     for (const auto &r : g_model.rows)
         if (r.info.key == hovercard::Key()) hovercard::Update(r, now);
@@ -642,6 +643,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SHOW_PANEL: OnCommand(kCmdShow); return 0;
     case WM_SETTINGS_CHANGED:
         ApplySettings();
+        taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
         taskbar::SetEnabled(g_settings.taskbar); // also repaints it (percent style, hidden devices)
         RebuildModel(false);
         return 0;
@@ -783,6 +785,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     hovercard::Init(inst);
     settings::Init(inst, g_host, WM_SETTINGS_CHANGED);
     taskbar::Init(inst, g_host, WM_WIDGET_CLICK, WM_WIDGET_HOVER);
+    taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
     taskbar::SetEnabled(g_settings.taskbar);
 
     if (g_demo) LoadDemo();

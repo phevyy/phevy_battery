@@ -7,21 +7,18 @@
 #include <string>
 #include <vector>
 
+#include "widget.h"
+
 namespace taskbar {
 
-struct Item
-{
-    std::string kind; // mouse, headset, ...
-    int percent = -1;
-    bool charging = false;
-    bool asleep = false;
-};
+using Item = widget::Item;
 
 // Posted to owner: clickMsg on a click (wParam 0 = left, 1 = right); hoverMsg when the device under the
 // mouse changes (wParam = item index, or -1 when the mouse left the widget).
 bool Init(HINSTANCE inst, HWND owner, UINT clickMsg, UINT hoverMsg);
 void SetItems(const std::vector<Item> &items);
 void SetEnabled(bool on);
+void SetLook(widget::Style style, bool connectionBadge); // repaints when it changes
 void OnTaskbarCreated(); // Explorer restarted: the widget died with the old taskbar
 void Shutdown();         // removes the widget and gives the taskbar its space back
 RECT ScreenRect();       // for anchoring the panel; empty when hidden

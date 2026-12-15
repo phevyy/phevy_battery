@@ -7,6 +7,7 @@
 
 #include "log.h"
 #include "text.h"
+#include "widget.h"
 #include <cmath>
 
 using namespace Gdiplus;
@@ -52,67 +53,17 @@ RECT ChildRect(HWND child, HWND parent)
     return r;
 }
 
-bool LightTaskbar()
+widget::Look g_look;
+
+widget::Look CurrentLook()
 {
-    DWORD light = 0, size = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                 L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    return light != 0;
+    widget::Look l = g_look;
+    l.light = widget::LightTaskbar();
+    l.scale = g_scale;
+    return l;
 }
 
-const wchar_t *Glyph(const std::string &kind)
-{
-    if (kind == "mouse") return L"";
-    if (kind == "headset" || kind == "headphones" || kind == "earbuds") return L"";
-    if (kind == "keyboard") return L"";
-    if (kind == "controller" || kind == "gamepad") return L"";
-    if (kind == "speaker") return L"";
-    return L"";
-}
-
-std::wstring Label(const Item &it) { return it.percent >= 0 ? FormatPercent(it.percent) : L"?"; }
-
-// Layout of one item, in pixels.
-struct Metrics
-{
-    float pad, icon, gap, bolt, spacing;
-};
-Metrics M() { return {S(5), S(16), S(5), S(13), S(2)}; }
-
-struct Measured
-{
-    std::vector<float> textW;
-    std::vector<std::pair<float, float>> spans;
-    int width = 0;
-};
-
-Measured Measure()
-{
-    Measured m;
-    Bitmap tmp(1, 1, PixelFormat32bppPARGB);
-    Graphics g(&tmp);
-    FontFamily fam(L"Segoe UI");
-    Font font(&fam, S(12), FontStyleRegular, UnitPixel);
-    StringFormat fmt(StringFormat::GenericTypographic());
-    fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
-    Metrics mt = M();
-    float w = 0;
-    for (size_t i = 0; i < g_items.size(); ++i)
-    {
-        RectF box;
-        std::wstring s = Label(g_items[i]);
-        g.MeasureString(s.c_str(), -1, &font, PointF(0, 0), &fmt, &box);
-        m.textW.push_back(std::ceil(box.Width));
-        if (i) w += mt.spacing;
-        float start = w;
-        w += mt.pad + mt.icon + mt.gap + m.textW.back() + (g_items[i].charging ? mt.bolt : 0) + mt.pad;
-        m.spans.push_back({start, w});
-    }
-    m.width = (int)std::ceil(w);
-    return m;
-}
-
-void Paint(int W, int H, const Measured &ms)
+void Paint(int W, int H, const widget::Layout &layout)
 {
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -134,82 +85,10 @@ void Paint(int W, int H, const Measured &ms)
     {
         Bitmap canvas(W, H, W * 4, PixelFormat32bppPARGB, (BYTE *)bits);
         Graphics g(&canvas);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
         g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); // ClearType needs an opaque background
-        bool light = LightTaskbar();
-        Color fg = light ? Color(255, 20, 20, 20) : Color(255, 255, 255, 255);
-        Color track = light ? Color(70, 0, 0, 0) : Color(80, 255, 255, 255);
-        // Same scale as the panel and the hover card: amber at 40% or less, red at 20% or less. Red also
-        // colors the number (it needs attention); amber only the bar, so the taskbar stays calm.
-        Color red = light ? Color(255, 212, 40, 40) : Color(255, 242, 80, 76);
-        Color amber = light ? Color(255, 196, 120, 0) : Color(255, 245, 184, 61);
-        Color blue = light ? Color(255, 0, 103, 192) : Color(255, 76, 166, 255);
-        // Alpha 1 everywhere so the whole widget takes clicks; a light wash on the hovered device like a
-        // taskbar button.
+        // Alpha 1 everywhere so the whole widget takes clicks.
         g.Clear(Color(1, 0, 0, 0));
-        if (g_hoverIdx >= 0 && g_hoverIdx < (int)ms.spans.size())
-        {
-            const auto &sp = ms.spans[g_hoverIdx];
-            GraphicsPath path;
-            RectF r(sp.first, S(3), sp.second - sp.first, H - S(6));
-            float d = S(6);
-            path.AddArc(r.X, r.Y, d, d, 180, 90);
-            path.AddArc(r.X + r.Width - d, r.Y, d, d, 270, 90);
-            path.AddArc(r.X + r.Width - d, r.Y + r.Height - d, d, d, 0, 90);
-            path.AddArc(r.X, r.Y + r.Height - d, d, d, 90, 90);
-            path.CloseFigure();
-            SolidBrush wash(light ? Color(28, 0, 0, 0) : Color(26, 255, 255, 255));
-            g.FillPath(&wash, &path);
-        }
-
-        FontFamily ui(L"Segoe UI"), icons(L"Segoe MDL2 Assets");
-        Font font(&ui, S(12), FontStyleRegular, UnitPixel);
-        Font glyph(&icons, S(16), FontStyleRegular, UnitPixel);
-        Font bolt(&icons, S(10), FontStyleRegular, UnitPixel);
-        StringFormat fmt(StringFormat::GenericTypographic());
-        fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
-        fmt.SetLineAlignment(StringAlignmentCenter);
-        StringFormat center(StringFormat::GenericTypographic());
-        center.SetAlignment(StringAlignmentCenter);
-        center.SetLineAlignment(StringAlignmentCenter);
-
-        Metrics mt = M();
-        float x = 0, cy = H / 2.0f;
-        for (size_t i = 0; i < g_items.size(); ++i)
-        {
-            const Item &it = g_items[i];
-            BYTE a = it.asleep ? 130 : 255;
-            Color c(a, fg.GetR(), fg.GetG(), fg.GetB());
-            bool low = it.percent >= 0 && it.percent <= 20 && !it.charging;
-            bool mid = it.percent > 20 && it.percent <= 40 && !it.charging;
-            x = ms.spans[i].first + mt.pad;
-            SolidBrush brush(c);
-            g.DrawString(Glyph(it.kind), -1, &glyph, RectF(x, cy - S(10), mt.icon, S(20)), &center, &brush);
-            x += mt.icon + mt.gap;
-
-            float tw = ms.textW[i];
-            SolidBrush textBrush(low ? Color(a, red.GetR(), red.GetG(), red.GetB()) : c);
-            std::wstring label = Label(it);
-            g.DrawString(label.c_str(), -1, &font, RectF(x, cy - S(11), tw + S(2), S(16)), &fmt, &textBrush);
-            // Level bar under the number.
-            float by = cy + S(6), bh = std::max(2.0f, S(2));
-            SolidBrush trackBrush(track);
-            g.FillRectangle(&trackBrush, x, by, tw, bh);
-            if (it.percent > 0)
-            {
-                Color bc = it.charging ? blue : low ? red : mid ? amber : c;
-                if (it.asleep) bc = Color(130, bc.GetR(), bc.GetG(), bc.GetB());
-                SolidBrush fill(bc);
-                g.FillRectangle(&fill, x, by, std::max(bh, tw * it.percent / 100.0f), bh);
-            }
-            x += tw;
-            if (it.charging)
-            {
-                SolidBrush b(blue);
-                g.DrawString(L"", -1, &bolt, RectF(x + S(3), cy - S(9), mt.bolt - S(3), S(12)), &center, &b);
-                x += mt.bolt;
-            }
-        }
+        widget::Draw(g, g_items, CurrentLook(), layout, (float)H, g_hoverIdx);
     }
     POINT src{0, 0};
     SIZE size{W, H};
@@ -287,7 +166,7 @@ void Place()
     g_watch[2] = other;
     Watch(tray);
 
-    Measured ms = Measure();
+    widget::Layout ms = widget::Measure(g_items, CurrentLook());
     g_spans = ms.spans;
     int w = ms.width, h = tr.bottom - tr.top;
     int x = right - w;
@@ -437,6 +316,15 @@ void SetItems(const std::vector<Item> &items)
     if (g_hoverIdx >= (int)items.size()) g_hoverIdx = -1;
     if (!g_wnd) CreateWidget();
     if (!same || !g_wnd || !IsWindowVisible(g_wnd)) Place();
+}
+
+void SetLook(widget::Style style, bool badge)
+{
+    if (g_look.style == style && g_look.badge == badge) return;
+    g_look.style = style;
+    g_look.badge = badge;
+    g_dirty = true;
+    if (g_wnd) Place();
 }
 
 void SetEnabled(bool on)

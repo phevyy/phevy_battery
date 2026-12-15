@@ -29,7 +29,7 @@ for /f "tokens=1-3 delims=." %%a in ("%APP_VERSION%") do set "V_MAJOR=%%a" & set
 
 windres -i res\app.rc -o build\app_res.o --include-dir res --include-dir build || exit /b 1
 g++ %CXXFLAGS% -Ibuild -Os -municode -mwindows -static -s -ffunction-sections -fdata-sections -Wl,--gc-sections ^
-    src\main.cpp src\panel.cpp src\taskbar.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp ^
+    src\main.cpp src\panel.cpp src\taskbar.cpp src\widget.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp ^
     build\app_res.o -o PhevyBattery.exe ^
     -lgdiplus -lshcore -lshell32 -lole32 -luser32 -lgdi32 -ladvapi32 -ldwmapi -lcomctl32 -lcfgmgr32 || exit /b 1
 echo Built PhevyBattery.exe %APP_VERSION%

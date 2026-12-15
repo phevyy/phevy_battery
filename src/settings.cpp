@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "draw.h"
+#include "widget.h"
 #include "text.h"
 #include "version.h"
 
@@ -72,6 +73,8 @@ Values Load()
     v.lowMinutes = std::clamp((int)GetDw(L"LowMinutes", 60), 15, 180);
     v.limit80 = GetDw(L"Limit80", 0) != 0;
     v.pollMinutes = std::clamp((int)GetDw(L"PollMinutes", 5), 2, 15);
+    v.widgetStyle = std::clamp((int)GetDw(L"WidgetStyle", 0), 0, 3);
+    v.connBadge = GetDw(L"ConnBadge", 1) != 0;
     return v;
 }
 
@@ -86,6 +89,8 @@ void Save(const Values &v)
     SetDw(L"LowMinutes", v.lowMinutes);
     SetDw(L"Limit80", v.limit80);
     SetDw(L"PollMinutes", v.pollMinutes);
+    SetDw(L"WidgetStyle", v.widgetStyle);
+    SetDw(L"ConnBadge", v.connBadge);
 }
 
 bool HiddenOnTaskbar(const std::string &key)
@@ -121,6 +126,8 @@ enum Act
     kActNotify,
     kActTaskbar,
     kActPercent,    // arg 0 = "%50", 1 = "50%"
+    kActStyle,      // arg = widget::Style
+    kActBadge,
     kActLowPercent, // arg -1 / +1
     kActLowMinutes, // arg -1 / +1
     kActLimit80,
@@ -292,6 +299,40 @@ template <class F> float Section(Graphics &g, const Theme &t, const Fonts &f, fl
     return y + h + S(22);
 }
 
+// What the taskbar will look like: sample devices covering every color (normal, charging, getting low, low)
+// drawn by the same code as the taskbar widget, on a strip in the taskbar's color.
+void DrawPreview(Graphics &g, const Theme &t, const Fonts &f, const Values &v, const RectF &box)
+{
+    widget::Look look;
+    look.style = (widget::Style)v.widgetStyle;
+    look.badge = v.connBadge;
+    look.light = widget::LightTaskbar();
+    look.scale = g_scale;
+    const std::vector<widget::Item> sample = {
+        {"mouse", 93, false, false, widget::Conn::Receiver},
+        {"headset", 60, true, false, widget::Conn::Bluetooth},
+        {"headset", 33, false, false, widget::Conn::Bluetooth},
+        {"keyboard", 12, false, false, widget::Conn::Bluetooth},
+    };
+    widget::Layout layout = widget::Measure(sample, look);
+
+    Font cap(&f.semi, S(11.5f), FontStyleRegular, UnitPixel);
+    Text(g, tx(L"Önizleme", L"Preview"), cap, t.sub, RectF(box.X, box.Y - S(2), box.Width, S(15)));
+    RectF strip(box.X, box.Y + S(18), box.Width, box.Height - S(18));
+    FillRound(g, strip, S(8), look.light ? Color(255, 238, 238, 238) : Color(255, 32, 32, 32));
+    // The widget sits next to the clock: right-aligned, with a hint of the clock after it.
+    Font clock(&f.ui, S(11.5f), FontStyleRegular, UnitPixel);
+    Color clockColor = look.light ? Color(255, 20, 20, 20) : Color(255, 255, 255, 255);
+    float clockW = S(46);
+    Text(g, L"12:34", clock, clockColor, RectF(strip.X + strip.Width - clockW, strip.Y, clockW - S(8), strip.Height),
+         StringAlignmentFar, StringAlignmentCenter);
+    float wx = strip.X + strip.Width - clockW - S(6) - layout.width;
+    GraphicsState state = g.Save();
+    g.TranslateTransform(std::max(strip.X + S(4), wx), strip.Y);
+    widget::Draw(g, sample, look, layout, strip.Height, -1);
+    g.Restore(state);
+}
+
 void Paint(HWND hwnd, HDC hdc)
 {
     RECT rc;
@@ -350,18 +391,38 @@ void Paint(HWND hwnd, HDC hdc)
         });
 
         const float devRowH = 54;
-        y = Section(g, t, f, y, tx(L"Görev çubuğu", L"Taskbar"), [&](Ctx *c, const RectF &card) {
-            float h = S(2 * kRowH) + S(34) + S(std::max<size_t>(1, g_devices.size()) * devRowH);
+        const float previewH = 88;
+        y = Section(g, t, f, y, tx(L"Görünüm", L"Appearance"), [&](Ctx *c, const RectF &card) {
+            float h = S(previewH) + S(3 * kRowH);
             if (!c) return h;
             float ry = card.Y;
-            RowText(*c, ry, tx(L"Görev çubuğunda göster", L"Show on the taskbar"),
-                    tx(L"Saatin solunda cihazlar ve yüzdeleri", L"Devices and their levels next to the clock"), S(60));
-            Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.taskbar, kActTaskbar);
+            DrawPreview(g, t, f, v, RectF(c->x, ry + S(14), c->w, S(previewH - 22)));
+            Separator(*c, ry + S(previewH));
+            ry += S(previewH);
+            RowText(*c, ry, tx(L"Stil", L"Style"), L"", S(300));
+            Segmented(*c, c->x + c->w, ry + S(kRowH / 2),
+                      {tx(L"Klasik", L"Classic"), tx(L"Kompakt", L"Compact"), tx(L"Halka", L"Ring"), tx(L"Pil", L"Battery")},
+                      v.widgetStyle, kActStyle);
             Separator(*c, ry + S(kRowH));
             ry += S(kRowH);
             RowText(*c, ry, tx(L"Yüzde biçimi", L"Percent style"),
                     tx(L"Panelde, kartta ve bildirimlerde de", L"Also in the panel, card and notifications"), S(130));
             Segmented(*c, c->x + c->w, ry + S(kRowH / 2), {L"%50", L"50%"}, v.percentFirst ? 0 : 1, kActPercent);
+            Separator(*c, ry + S(kRowH));
+            ry += S(kRowH);
+            RowText(*c, ry, tx(L"Bağlantı rozeti", L"Connection badge"),
+                    tx(L"İkonun köşesinde Bluetooth / alıcı işareti", L"Bluetooth / receiver mark on the icon"), S(60));
+            Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.connBadge, kActBadge);
+            return h;
+        });
+
+        y = Section(g, t, f, y, tx(L"Görev çubuğu", L"Taskbar"), [&](Ctx *c, const RectF &card) {
+            float h = S(kRowH) + S(34) + S(std::max<size_t>(1, g_devices.size()) * devRowH);
+            if (!c) return h;
+            float ry = card.Y;
+            RowText(*c, ry, tx(L"Görev çubuğunda göster", L"Show on the taskbar"),
+                    tx(L"Saatin solunda cihazlar ve yüzdeleri", L"Devices and their levels next to the clock"), S(60));
+            Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.taskbar, kActTaskbar);
             Separator(*c, ry + S(kRowH));
             ry += S(kRowH);
             Font cap(&f.semi, S(12), FontStyleRegular, UnitPixel);
@@ -461,6 +522,8 @@ void Activate(const Hot &h)
     case kActNotify: v.notify = !v.notify; break;
     case kActTaskbar: v.taskbar = !v.taskbar; break;
     case kActPercent: v.percentFirst = h.arg == 0; break;
+    case kActStyle: v.widgetStyle = std::clamp(h.arg, 0, 3); break;
+    case kActBadge: v.connBadge = !v.connBadge; break;
     case kActLowPercent: v.lowPercent = std::clamp(v.lowPercent + 5 * h.arg, 5, 50); break;
     case kActLowMinutes:
     {
