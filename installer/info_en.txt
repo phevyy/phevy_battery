@@ -11,3 +11,5 @@ BatteryHub is free software under the GNU General Public License v3.0 or later: 
 Phevy Battery talks to BatteryHub only through its documented command-line output (--json) and its status file; it contains no BatteryHub code. Bluetooth headsets are read by Phevy Battery's own code, directly from Windows.
 
 Setup needs no administrator rights and installs for your user account only.
+
+Phevy Battery's own code is licensed under the MIT License (LICENSE.txt).

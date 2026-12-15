@@ -11,3 +11,5 @@ BatteryHub özgür bir yazılımdır ve GNU Genel Kamu Lisansı v3.0 (veya sonra
 Phevy Battery, BatteryHub ile yalnızca belgelenmiş komut satırı çıktısı (--json) ve durum dosyası üzerinden konuşur; BatteryHub kodu içermez. Bluetooth kulaklıklar Phevy Battery'nin kendi koduyla, doğrudan Windows'tan okunur.
 
 Kurulum yönetici izni istemez ve yalnızca sizin kullanıcı hesabınıza yapılır.
+
+Phevy Battery'nin kendi kodu MIT Lisansı ile lisanslanmıştır (LICENSE.txt).

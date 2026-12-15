@@ -10,6 +10,7 @@ $stage = Join-Path $root 'build\package\PhevyBattery'
 if (Test-Path (Split-Path $stage)) { Remove-Item (Split-Path $stage) -Recurse -Force }
 New-Item -ItemType Directory $stage | Out-Null
 Copy-Item (Join-Path $root 'PhevyBattery.exe'), (Join-Path $root 'NOTICE.txt') $stage
+Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE.txt')
 Copy-Item (Join-Path $root 'engine') (Join-Path $stage 'engine') -Recurse
 New-Item -ItemType Directory (Join-Path $root 'dist') -Force | Out-Null
 $zip = Join-Path $root "dist\PhevyBattery-$Version.zip"

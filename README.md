@@ -126,6 +126,14 @@ PhevyBattery.exe --demo     sentetik verilerle demo (ekran görüntüsü, tasar�
 PhevyBattery.exe --log      tanılama günlüğü: %LOCALAPPDATA%\PhevyBattery\debug.log
 ```
 
+## Lisans
+
+Phevy Battery'nin kendi kodu [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+
+`engine\` klasöründe dağıtılan BatteryHub bu lisansın kapsamında değildir: kendi lisansı olan
+[GPL-3.0](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/LICENSE) geçerlidir
+(ayrıntılar: [NOTICE.txt](NOTICE.txt)).
+
 ## Yol haritası
 
 - [x] Kendi Bluetooth okuyucumuz: Hands-Free kulaklıklar (motor gerekmez)

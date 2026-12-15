@@ -54,6 +54,7 @@ Name: "autostart"; Description: "{cm:AutoStart}"
 [Files]
 Source: "..\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\engine\*"; DestDir: "{app}\engine"; Flags: ignoreversion recursesubdirs
 
 [Icons]

@@ -20,5 +20,5 @@ properties, without the engine.
 
 Phevy Battery
 -------------
-Copyright (c) 2026 Phevy. All rights reserved.
-(Choose a license for Phevy Battery's own code before publishing it.)
+Copyright (c) 2026 Phevy. Phevy Battery's own code is licensed under the MIT License (see LICENSE.txt).
+The MIT License does not apply to the files in engine\, which keep their own licenses.
