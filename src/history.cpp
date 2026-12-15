@@ -172,7 +172,10 @@ bool Store::Record(const std::vector<DeviceReading> &devs, int64_t now, bool com
         Device &d = it->second;
         // Awake a moment ago, asleep or unreadable now: wait for a second opinion before showing it.
         bool doubtful = complete && r.connected && (r.asleep || r.percent < 0) && r.levelText.empty();
-        bool wasAwake = d.info.connected && !d.info.asleep && !d.samples.empty();
+        // Awake now, or (right after a restart, before any poll) awake in its last sample of the last 30 minutes.
+        bool lastAwake = !d.samples.empty() && d.samples.back().connected && !d.samples.back().asleep &&
+                         now - d.samples.back().t <= kAsleepGraceSec;
+        bool wasAwake = (d.info.connected && !d.info.asleep && !d.samples.empty()) || (!d.info.connected && lastAwake);
         if (doubtful && wasAwake && !d.doubt)
         {
             Log("history: %s reads as asleep/unreadable once -> confirm before showing", r.key.c_str());

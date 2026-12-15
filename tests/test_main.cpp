@@ -260,8 +260,43 @@ static void TestDoubtfulReading()
     CHECK(!d.info.asleep, "snapshot reading applies directly");
 }
 
+// Right after a restart nothing is known to be connected yet: an unreadable first engine reading of a device
+// that was awake before the restart must still be doubted, not shown as asleep.
+static void TestDoubtAfterRestart()
+{
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring dir = std::wstring(tmp) + L"phevy_test_restart";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    const int64_t t0 = kStart + 5000000;
+    DeviceReading ok{"restart-mouse", "Mouse", "mouse", "2.4 GHz receiver"};
+    ok.percent = 40;
+    {
+        history::Store st(dir);
+        st.Load(t0);
+        st.Record({ok}, t0, true);
+    }
+    history::Store st(dir); // restart 10 minutes later
+    st.Load(t0 + 600);
+    DeviceReading unread = ok;
+    unread.percent = -1;
+    unread.asleep = true;
+    bool confirm = st.Record({unread}, t0 + 610, true);
+    auto &d = st.Devices()["restart-mouse"];
+    CHECK(confirm && !d.info.asleep, "first unreadable reading after a restart must be confirmed, not dim the device");
+}
+
 int main()
 {
+    TestDoubtAfterRestart();
     TestDoubtfulReading();
     TestHistoryAsleepGrace();
     TestSteadyDevice();
