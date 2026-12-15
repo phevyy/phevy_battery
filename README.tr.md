@@ -39,6 +39,9 @@ Kablosuz mouse ve kulaklıkların (2.4 GHz dongle ve Bluetooth) pil seviyesini, 
   görev çubuğu widget'ı, yüzde biçimi (`%50` / `50%`), görev çubuğunda hangi cihazların görüneceği,
   düşük pil eşiği, kalan süre uyarısı, pil koruma ve dongle'lı cihazlar için okuma aralığı. Değişiklikler
   anında uygulanır; ayarlar `HKCU\Software\PhevyBattery` altında tutulur.
+- **Otomatik güncelleme:** uygulama günde bir kez GitHub Releases'a son sürümü sorar ve güncellemeyi
+  önerir; kurulum dosyası indirilir, GitHub'ın yayımladığı SHA-256 özetiyle doğrulanır ve ayarlar korunarak
+  sessizce kurulur. Ayarlardan kapatılabilir.
 - **Türkçe ve İngilizce arayüz:** varsayılan olarak Windows'un diline uyar; ayarlardan değiştirilebilir.
 - Açık/koyu tema ve yüksek DPI desteği.
 
@@ -165,6 +168,17 @@ Kaynak dosyalar UTF-8'dir (MSVC ile derlenecekse `/utf-8` gerekir).
 
 Kurulum dosyası imzalı değildir: ilk çalıştırmada Windows SmartScreen uyarı gösterir
 ("Ek bilgi" > "Yine de çalıştır").
+
+### Güncellemeler
+
+Uygulama günde bir kez (ve tepsi menüsündeki "Güncellemeleri denetle" ile) tek bir HTTPS isteği gönderir:
+`api.github.com/repos/phevyy/phevy_battery/releases/latest`. İstekte yalnızca uygulamanın adı ve sürümü
+bulunur; sana ya da cihazlarına dair hiçbir bilgi gönderilmez. Daha yeni bir sürüm varsa bir kez bildirim
+gelir ve menüde "Güncelle: sürüm …" seçeneği çıkar. Güncelleme `PhevyBattery-Setup-<sürüm>.exe` dosyasını
+indirir, SHA-256 özeti GitHub'ın o dosya için yayımladığı özetle tutmazsa kurmaz ve dosyayı `/SILENT` ile
+çalıştırır: kurulum uygulamayı düzgünce kapatır, "Windows ile başlat" ve dil tercihini korur ve yeni sürümü
+başlatır. Kurulum programıyla kurulmamış kopyalar (taşınabilir zip, derleme klasörü) bunun yerine sürüm
+sayfasını açar. Günlük kontrol Ayarlar > Genel'den kapatılabilir.
 
 ## Komut satırı
 

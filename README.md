@@ -39,6 +39,9 @@ of your wireless mice and headsets (2.4 GHz dongle and Bluetooth) on the taskbar
   taskbar widget, percent style (`50%` / `%50`), which devices appear on the taskbar, low battery
   threshold, remaining-time alert, battery care and the read interval for dongle devices. Changes apply
   right away; settings live under `HKCU\Software\PhevyBattery`.
+- **Automatic updates:** once a day the app asks GitHub Releases for the latest version and offers to
+  update; the installer is downloaded, checked against the SHA-256 GitHub publishes for it, and installs
+  quietly, keeping your settings. Can be turned off in the settings.
 - **English and Turkish interface:** follows the Windows display language by default; can be changed in
   the settings.
 - Light/dark theme and high DPI support.
@@ -165,6 +168,17 @@ Source files are UTF-8 (MSVC needs `/utf-8`).
 - Silent install: `PhevyBattery-Setup-<version>.exe /VERYSILENT /TASKS="autostart"`
 
 The installer is not code-signed, so Windows SmartScreen warns on first run ("More info" > "Run anyway").
+
+### Updates
+
+Once a day (and from the tray menu's "Check for updates") the app sends one HTTPS request to
+`api.github.com/repos/phevyy/phevy_battery/releases/latest`, with only the app's name and version as its
+user agent; nothing about you or your devices is sent. If a newer release exists you get one notification
+and an "Update to version …" menu entry. Updating downloads `PhevyBattery-Setup-<version>.exe`, refuses it
+unless its SHA-256 matches the digest GitHub publishes for the file, and runs it with `/SILENT`: the
+installer closes the app cleanly, keeps "Start with Windows" and the language, and starts the new version.
+A copy that was not installed by the installer (portable zip, a build folder) opens the release page
+instead. Turn the daily check off in Settings > General.
 
 ## Command line
 
