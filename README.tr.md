@@ -42,6 +42,46 @@ Kablosuz mouse ve kulaklıkların (2.4 GHz dongle ve Bluetooth) pil seviyesini, 
 - **Türkçe ve İngilizce arayüz:** varsayılan olarak Windows'un diline uyar; ayarlardan değiştirilebilir.
 - Açık/koyu tema ve yüksek DPI desteği.
 
+## Tahminler nasıl çalışıyor
+
+Aşağıdakilerin hepsi uygulamanın zaten tuttuğu geçmiş üzerinde çalışır; yarım yıllık geçmişle bile cihaz
+başına yaklaşık 0,1 ms sürer. Model dosyası ya da internet bağlantısı yoktur. Kod `src/analytics.cpp` içindedir; birim testleri ve geriye dönük testlerle
+denetlenir.
+
+1. **Saat değil, kullanım süresi.** Yalnızca cihazın bağlı ve uyanık olduğu, bilgisayarın açık olduğu süre
+   kullanım sayılır. PC'nin kapalı olduğu geceler, uyku ve kayıttaki boşluklar dışarıda kalır; hafta sonu
+   dinlenen bir mouse yavaş boşalıyormuş gibi görünmez.
+2. **Seviye değişimleri arasında tüketim hızı.** Birçok cihaz pilini adım adım bildirir (%1 ya da %10).
+   Hız, bir seviyenin ilk görüldüğü andan bir sonrakinin ilk görüldüğü ana kadar ölçülür; böylece uçlardaki
+   yarım kullanılmış adımlar sonucu bozmaz.
+3. **Bilineni, ne kadar iyi bilindiğine göre harmanlamak.** Mevcut şarjın hızı ile son 30 günün hızı,
+   belirsizliklerinin tersiyle ağırlıklandırılarak birleştirilir (Kalman filtresinin mantığı): şarjdan
+   hemen sonra geçmiş ağır basar, pil boşaldıkça mevcut şarj öne geçer. Geçmiş, haftalar içindeki gerçek
+   değişime de (yıpranma, yeni bir oyun) pay bırakır.
+4. **Değişkenlik gün gün ölçülür.** Aynı günün oturumları birbirine benzer (oyun günü, mesai günü); bu
+   yüzden uygulama saatlerinin değil, *günlerinin* ne kadar farklı olduğunu öğrenir. Bu değişkenlik, hızın
+   ne kadar iyi bilindiği ve seviyenin bildirim adımı birlikte **~%80'lik bir aralık** verir:
+   "5–6 sa kullanım". Veri azken geniştir, öğrendikçe daralır.
+5. **Kullanım alışkanlığı.** Uygulama haftanın 168 saatinin her birinde cihazın ne kadar kullanıldığını
+   öğrenir (yakın haftalar daha ağır basar; hafta sayısı azken günün saati profili tamamlar). Kalan kullanım
+   bu takvime yayılarak **ne zaman** biteceği bulunur: "bitiş Perşembe 15:00", aralığıyla birlikte
+   ("Perşembe 13:00–17:00"). Düşük pil uyarıları aralığın erken ucunu kullanır.
+6. **Pil sağlığı.** Tam bir şarjın bugün kaç aktif saat verdiği, uygulamanın gördüğü ilk tam boşalmalarla
+   karşılaştırılır; en az %15 kullanılan boşalmalar sayılır (4 tane gerekir).
+
+**Varsayılmadı, ölçüldü.** `src/simulate.cpp` içindeki simülatör, cihaz geçmişlerini uygulamanın
+kaydettiği biçimde, haftalık programlar ve günden güne farklarla üretir. Geriye dönük test her 3 saatte bir
+"o an ne tahmin ederdik?" diye sorar ve cihazın gerçekte ne zaman bittiğiyle karşılaştırır:
+
+| Senaryo (her biri birkaç rastgele hafta) | Düz haftalık ortalama | Phevy Battery | Aralık gerçek bitişi kapsıyor |
+|---|---|---|---|
+| %1 adım, günler ±%30 farklı | 12,7 sa sapma | **2,6 sa** | %75 |
+| %10 adım, günler ±%30 farklı | 12,5 sa sapma | **2,1 sa** | %84 |
+| %1 adım, günler ±%10 farklı | 12,3 sa sapma | **0,8 sa** | %72 |
+
+(Tahmin edilen bitiş anının medyan hatası. Gerçek cihaz değil simülasyon: gerçek haftalar daha düzensiz
+olduğundan başlangıçta aralıklar biraz daha geniş olabilir.)
+
 ## Performans
 
 Uygulamanın bilgisayarı yavaşlatmaması temel hedef:

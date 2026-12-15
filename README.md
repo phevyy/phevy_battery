@@ -43,6 +43,45 @@ of your wireless mice and headsets (2.4 GHz dongle and Bluetooth) on the taskbar
   the settings.
 - Light/dark theme and high DPI support.
 
+## How the predictions work
+
+Everything below runs on the history the app already keeps, in about 0.1 ms per device even with half a
+year of history; there is no model file and no network. The code is in `src/analytics.cpp` and is covered by unit tests and backtests.
+
+1. **Active time, not clock time.** Only time when the device is connected, awake and the PC is on counts
+   as use. Nights with the PC off, sleep and gaps in the history are left out, so a mouse that rests over
+   the weekend does not look like it drains slowly.
+2. **Drain rate between level changes.** Many devices report their level in steps (1% or 10%). The rate is
+   measured from the moment one level first appears to the moment the next one does, so the half-used
+   step at either end never skews it, for fine and coarse devices alike.
+3. **Blending what is known, weighted by how well it is known.** The rate of the current charge and the
+   rate of the last 30 days are combined by inverse variance (the idea behind a Kalman filter): right after
+   charging the history dominates; as the battery drains, the current charge takes over. The history also
+   allows for real change over weeks (wear, a new game).
+4. **Variation measured per day.** Sessions of one day tend to drain alike (a day of gaming, a day of office
+   work), so the app learns how much your *days* differ, not your hours. That variation, how well the rate
+   is known and the level's reporting step together give an **~80% range**: "5–6 h of use". It is wide
+   while there is little data and narrows as the app learns.
+5. **Usage habits.** For each of the 168 hours of the week the app learns how much of that hour the device
+   is in use (recent weeks count more; while weeks are few, the hour-of-day profile fills in). Spreading the
+   remaining use over that calendar gives **when** it runs out: "runs out Thu 15:00" with its range
+   ("Thu 13:00–17:00"). Low-battery alerts use the early end of the range.
+6. **Battery health.** How many active hours a full charge gives now, compared with the first full
+   discharges the app saw, over discharges that used at least 15% (4 are needed).
+
+**Measured, not assumed.** The simulator in `src/simulate.cpp` produces device histories exactly as the
+app records them, with weekly schedules and day-to-day variation. A backtest asks "what would we have
+predicted?" every 3 hours and compares with when the device really ran out:
+
+| Scenario (several random weeks each) | Plain weekly average | Phevy Battery | Range holds the real end |
+|---|---|---|---|
+| 1% steps, days differ by ±30% | 12.7 h off | **2.6 h** | 75% |
+| 10% steps, days differ by ±30% | 12.5 h off | **2.1 h** | 84% |
+| 1% steps, days differ by ±10% | 12.3 h off | **0.8 h** | 72% |
+
+(Median error of the predicted end time. Simulations, not real devices: real weeks are messier, so expect
+somewhat wider ranges at first.)
+
 ## Performance
 
 Staying out of the way is a core goal:
