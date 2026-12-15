@@ -62,10 +62,12 @@ void SetAutostart(bool on)
 Values Load()
 {
     Values v;
+    v.language = std::clamp((int)GetDw(L"Language", 0), 0, 2);
+    bool turkish = v.language == 1 || (v.language == 0 && SystemLanguage() == Lang::Tr);
     v.autostart = AutostartOn();
     v.notify = GetDw(L"Notify", 1) != 0;
     v.taskbar = GetDw(L"Taskbar", 1) != 0;
-    v.percentFirst = GetDw(L"PercentFirst", 1) != 0;
+    v.percentFirst = GetDw(L"PercentFirst", turkish ? 1 : 0) != 0;
     v.lowPercent = std::clamp((int)GetDw(L"LowPercent", 15), 5, 50);
     v.lowMinutes = std::clamp((int)GetDw(L"LowMinutes", 60), 15, 180);
     v.limit80 = GetDw(L"Limit80", 0) != 0;
@@ -76,6 +78,7 @@ Values Load()
 void Save(const Values &v)
 {
     if (v.autostart != AutostartOn()) SetAutostart(v.autostart);
+    SetDw(L"Language", v.language);
     SetDw(L"Notify", v.notify);
     SetDw(L"Taskbar", v.taskbar);
     SetDw(L"PercentFirst", v.percentFirst);
@@ -113,6 +116,7 @@ constexpr float kWidth = 480, kPad = 24, kRowH = 58, kRadius = 10;
 enum Act
 {
     kActNone,
+    kActLanguage,   // arg 0 = automatic, 1 = Turkish, 2 = English
     kActAutostart,
     kActNotify,
     kActTaskbar,
@@ -267,7 +271,7 @@ void Separator(Ctx &c, float y)
 }
 
 // A titled card; `rows` draws the rows and returns the card's height.
-template <class F> float Section(Graphics &g, const Theme &t, const Fonts &f, float y, const wchar_t *title, F rows)
+template <class F> float Section(Graphics &g, const Theme &t, const Fonts &f, float y, const std::wstring &title, F rows)
 {
     Font sf(&f.semi, S(12.5f), FontStyleRegular, UnitPixel);
     Text(g, title, sf, t.sub, RectF(S(kPad) + S(4), y, S(kWidth), S(18)));
@@ -311,45 +315,62 @@ void Paint(HWND hwnd, HDC hdc)
 
         Font title(&f.semi, S(22), FontStyleRegular, UnitPixel);
         Font sub(&f.ui, S(12.5f), FontStyleRegular, UnitPixel);
-        Text(g, L"Ayarlar", title, t.text, RectF(S(kPad), S(20), S(300), S(30)));
-        Text(g, L"Değişiklikler anında uygulanır · Phevy Battery " APP_VERSION_STR, sub, t.sub, RectF(S(kPad), S(52), S(400), S(18)));
+        // The window title follows the language too.
+        std::wstring caption = tx(L"Phevy Battery — Ayarlar", L"Phevy Battery — Settings");
+        wchar_t current[128];
+        GetWindowTextW(hwnd, current, 128);
+        if (caption != current) SetWindowTextW(hwnd, caption.c_str());
+        Text(g, tx(L"Ayarlar", L"Settings"), title, t.text, RectF(S(kPad), S(20), S(300), S(30)));
+        Text(g, tx(L"Değişiklikler anında uygulanır · Phevy Battery ", L"Changes apply right away · Phevy Battery ") +
+                    Widen(APP_VERSION_STR),
+             sub, t.sub, RectF(S(kPad), S(52), S(400), S(18)));
         float y = S(92);
 
         // Each section's rows: called once with c == nullptr to measure, then to draw.
-        y = Section(g, t, f, y, L"Genel", [&](Ctx *c, const RectF &card) {
+        y = Section(g, t, f, y, tx(L"Genel", L"General"), [&](Ctx *c, const RectF &card) {
             if (c)
             {
                 float ry = card.Y;
-                RowText(*c, ry, L"Windows ile başlat", L"Oturum açınca tepside hazır olur", S(60));
+                // Named in both languages, so it can be found whichever language is on.
+                RowText(*c, ry, L"Dil · Language", tx(L"Otomatik = Windows dili", L"Auto follows Windows"), S(230));
+                Segmented(*c, c->x + c->w, ry + S(kRowH / 2), {tx(L"Otomatik", L"Auto"), L"Türkçe", L"English"},
+                          v.language, kActLanguage);
+                Separator(*c, ry + S(kRowH));
+                ry += S(kRowH);
+                RowText(*c, ry, tx(L"Windows ile başlat", L"Start with Windows"),
+                        tx(L"Oturum açınca tepside hazır olur", L"Ready in the tray when you sign in"), S(60));
                 Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.autostart, kActAutostart);
                 Separator(*c, ry + S(kRowH));
                 ry += S(kRowH);
-                RowText(*c, ry, L"Bildirimler", L"Düşük pil, doldu ve pil koruma uyarıları", S(60));
+                RowText(*c, ry, tx(L"Bildirimler", L"Notifications"),
+                        tx(L"Düşük pil, doldu ve pil koruma uyarıları", L"Low battery, fully charged and battery care"), S(60));
                 Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.notify, kActNotify);
             }
-            return S(2 * kRowH);
+            return S(3 * kRowH);
         });
 
         const float devRowH = 54;
-        y = Section(g, t, f, y, L"Görev çubuğu", [&](Ctx *c, const RectF &card) {
+        y = Section(g, t, f, y, tx(L"Görev çubuğu", L"Taskbar"), [&](Ctx *c, const RectF &card) {
             float h = S(2 * kRowH) + S(34) + S(std::max<size_t>(1, g_devices.size()) * devRowH);
             if (!c) return h;
             float ry = card.Y;
-            RowText(*c, ry, L"Görev çubuğunda göster", L"Saatin solunda cihazlar ve yüzdeleri", S(60));
+            RowText(*c, ry, tx(L"Görev çubuğunda göster", L"Show on the taskbar"),
+                    tx(L"Saatin solunda cihazlar ve yüzdeleri", L"Devices and their levels next to the clock"), S(60));
             Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.taskbar, kActTaskbar);
             Separator(*c, ry + S(kRowH));
             ry += S(kRowH);
-            RowText(*c, ry, L"Yüzde biçimi", L"Panelde, kartta ve bildirimlerde de", S(130));
+            RowText(*c, ry, tx(L"Yüzde biçimi", L"Percent style"),
+                    tx(L"Panelde, kartta ve bildirimlerde de", L"Also in the panel, card and notifications"), S(130));
             Segmented(*c, c->x + c->w, ry + S(kRowH / 2), {L"%50", L"50%"}, v.percentFirst ? 0 : 1, kActPercent);
             Separator(*c, ry + S(kRowH));
             ry += S(kRowH);
             Font cap(&f.semi, S(12), FontStyleRegular, UnitPixel);
-            Text(g, L"Görev çubuğunda görünecek cihazlar", cap, t.sub, RectF(c->x, ry + S(12), c->w, S(16)));
+            Text(g, tx(L"Görev çubuğunda görünecek cihazlar", L"Devices shown on the taskbar"), cap, t.sub, RectF(c->x, ry + S(12), c->w, S(16)));
             ry += S(34);
             if (g_devices.empty())
             {
                 Font df(&f.ui, S(12.5f), FontStyleRegular, UnitPixel);
-                Text(g, L"Henüz cihaz yok", df, t.sub, RectF(c->x, ry, c->w, S(devRowH)), StringAlignmentNear,
+                Text(g, tx(L"Henüz cihaz yok", L"No devices yet"), df, t.sub, RectF(c->x, ry, c->w, S(devRowH)), StringAlignmentNear,
                      StringAlignmentCenter);
                 return h;
             }
@@ -366,9 +387,9 @@ void Paint(HWND hwnd, HDC hdc)
                 Font df(&f.ui, S(11.5f), FontStyleRegular, UnitPixel);
                 float tx = c->x + S(44), tw = c->w - S(44) - S(60);
                 Text(g, Widen(d.name), nf, t.text, RectF(tx, ry + S(9), tw, S(19)));
-                std::wstring state = Widen(d.via) + L" · " +
-                                     (d.connected ? std::wstring(L"bağlı")
-                                                  : L"son görülme " + FormatAgo(g_now - d.lastSeen));
+                std::wstring state = ViaText(d.via) + L" · " +
+                                     (d.connected ? ::tx(L"bağlı", L"connected")
+                                                  : ::tx(L"son görülme ", L"last seen ") + FormatAgo(g_now - d.lastSeen));
                 Text(g, state, df, t.sub, RectF(tx, ry + S(29), tw, S(16)));
                 Ctx dc{g, t, f, c->x, c->w};
                 Toggle(dc, c->x + c->w, ry + S(devRowH / 2), !HiddenOnTaskbar(d.key), kActDevice, (int)i);
@@ -380,35 +401,39 @@ void Paint(HWND hwnd, HDC hdc)
             return h;
         });
 
-        y = Section(g, t, f, y, L"Uyarılar", [&](Ctx *c, const RectF &card) {
+        y = Section(g, t, f, y, tx(L"Uyarılar", L"Alerts"), [&](Ctx *c, const RectF &card) {
             if (c)
             {
                 float ry = card.Y;
-                RowText(*c, ry, L"Düşük pil uyarısı", L"Pil bu seviyeye inince", S(150));
+                RowText(*c, ry, tx(L"Düşük pil uyarısı", L"Low battery alert"),
+                        tx(L"Pil bu seviyeye inince", L"When the battery gets this low"), S(150));
                 Stepper(*c, c->x + c->w, ry + S(kRowH / 2), FormatPercent(v.lowPercent), kActLowPercent,
                         v.lowPercent > 5, v.lowPercent < 50);
                 Separator(*c, ry + S(kRowH));
                 ry += S(kRowH);
-                RowText(*c, ry, L"Kalan süre uyarısı", L"Tahmini kullanım bu kadar kalınca", S(150));
+                RowText(*c, ry, tx(L"Kalan süre uyarısı", L"Remaining time alert"),
+                        tx(L"Tahmini kullanım bu kadar kalınca", L"When this much use is predicted to be left"), S(150));
                 Stepper(*c, c->x + c->w, ry + S(kRowH / 2), FormatHours(v.lowMinutes / 60.0), kActLowMinutes,
                         v.lowMinutes > kMinuteSteps[0], v.lowMinutes < kMinuteSteps[6]);
                 Separator(*c, ry + S(kRowH));
                 ry += S(kRowH);
-                RowText(*c, ry, L"Pil koruma", L"Şarjda %80'e gelince hatırlat — pil ömrünü uzatır", S(60));
+                RowText(*c, ry, tx(L"Pil koruma", L"Battery care"),
+                        tx(L"Şarjda %80'e gelince hatırlat — pil ömrünü uzatır",
+                           L"Remind me at 80% while charging — the battery lasts longer"), S(60));
                 Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.limit80, kActLimit80);
             }
             return S(3 * kRowH);
         });
 
-        y = Section(g, t, f, y, L"Okuma", [&](Ctx *c, const RectF &card) {
+        y = Section(g, t, f, y, tx(L"Okuma", L"Reading"), [&](Ctx *c, const RectF &card) {
             if (c)
             {
                 // Only the engine follows this interval; Bluetooth headsets are read every minute and on connect.
-                RowText(*c, card.Y, L"Okuma aralığı", L"Dongle'lı cihazlar için", S(220));
+                RowText(*c, card.Y, tx(L"Okuma aralığı", L"Read interval"), tx(L"Dongle'lı cihazlar için", L"For dongle devices"), S(220));
                 int sel = 1;
                 for (int i = 0; i < 4; ++i)
                     if (kPollChoices[i] == v.pollMinutes) sel = i;
-                Segmented(*c, c->x + c->w, card.Y + S(kRowH / 2), {L"2 dk", L"5 dk", L"10 dk", L"15 dk"}, sel, kActPoll);
+                Segmented(*c, c->x + c->w, card.Y + S(kRowH / 2), {FormatHours(2 / 60.0), FormatHours(5 / 60.0), FormatHours(10 / 60.0), FormatHours(15 / 60.0)}, sel, kActPoll);
             }
             return S(kRowH);
         });
@@ -425,6 +450,13 @@ void Activate(const Hot &h)
     Values v = Load();
     switch (h.act)
     {
+    case kActLanguage:
+    {
+        v.language = std::clamp(h.arg, 0, 2);
+        // Each language's usual percent style; the user can still pick the other one.
+        v.percentFirst = v.language == 1 || (v.language == 0 && SystemLanguage() == Lang::Tr);
+        break;
+    }
     case kActAutostart: v.autostart = !v.autostart; break;
     case kActNotify: v.notify = !v.notify; break;
     case kActTaskbar: v.taskbar = !v.taskbar; break;
@@ -606,7 +638,7 @@ void Show(const std::vector<Device> &devices, int64_t now)
     g_now = now;
     if (!g_wnd)
     {
-        g_wnd = CreateWindowExW(0, kClass, L"Phevy Battery — Ayarlar",
+        g_wnd = CreateWindowExW(0, kClass, tx(L"Phevy Battery — Ayarlar", L"Phevy Battery — Settings").c_str(),
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT,
                                 400, 400, nullptr, nullptr, g_inst, nullptr);
         if (!g_wnd) return;

@@ -232,13 +232,15 @@ void CheckAlerts(const panel::Row &r)
         if (in.percent >= 100 && !a.full)
         {
             a.full = true;
-            Notify(name + L" doldu", L"Pil sağlığı için şarjdan çıkarabilirsin.");
+            Notify(name + tx(L" doldu", L" is fully charged"),
+                   tx(L"Pil sağlığı için şarjdan çıkarabilirsin.", L"You can unplug it to keep the battery healthy."));
         }
         if (g_settings.limit80 && in.percent >= 80 && in.percent < 100 && !a.limit)
         {
             a.limit = true;
             Notify(name + L" " + FormatPercent(in.percent),
-                   L"Pil koruma: %80 civarında şarjı kesmek pilin ömrünü uzatır.");
+                   tx(L"Pil koruma: %80 civarında şarjı kesmek pilin ömrünü uzatır.",
+                      L"Battery care: unplugging at about 80% makes the battery last longer."));
         }
         return;
     }
@@ -249,8 +251,9 @@ void CheckAlerts(const panel::Row &r)
     {
         a.low = true;
         std::wstring text = FormatPercent(in.percent);
-        if (in.remainingHours > 0) text += L" · tahminen ≈ " + FormatHours(in.remainingHours) + L" kullanım kaldı";
-        Notify(name + L" pili azalıyor", text + L". Şarja takmayı unutma.");
+        if (in.remainingHours > 0)
+            text += tx(L" · tahminen ≈ ", L" · about ") + FormatHours(in.remainingHours) + tx(L" kullanım kaldı", L" of use left");
+        Notify(name + tx(L" pili azalıyor", L" battery is low"), text + tx(L". Şarja takmayı unutma.", L". Time to charge it."));
     }
 }
 
@@ -285,12 +288,13 @@ void RebuildModel(bool alerts)
     });
 
     // Header status
-    if (g_demo) g_model.status = L"Demo verisi · gerçek cihazlar okunmuyor";
+    if (g_demo) g_model.status = tx(L"Demo verisi · gerçek cihazlar okunmuyor", L"Demo data · real devices are not read");
     else if (!g_lastError.empty()) g_model.status = g_lastError;
     else if (g_lastPoll)
-        g_model.status = L"Güncellendi: " + FormatAgo(now - g_lastPoll) +
-                         (g_lastKind == source::Kind::HubSnapshot ? L" · BatteryHub açık" : L"");
-    else g_model.status = L"İlk okuma yapılıyor…";
+        g_model.status = tx(L"Güncellendi: ", L"Updated ") + FormatAgo(now - g_lastPoll) +
+                         (g_lastKind == source::Kind::HubSnapshot ? tx(L" · BatteryHub açık", L" · BatteryHub is running")
+                                                                  : std::wstring());
+    else g_model.status = tx(L"İlk okuma yapılıyor…", L"Reading devices…");
 
     // Tray: the lowest connected device, and a tooltip with every connected one.
     int lowest = -1;
@@ -337,6 +341,9 @@ std::vector<settings::Device> SettingsDevices()
 void ApplySettings()
 {
     g_settings = settings::Load();
+    SetLanguage(g_settings.language == 1   ? Lang::Tr
+                : g_settings.language == 2 ? Lang::En
+                                           : SystemLanguage());
     SetPercentSignFirst(g_settings.percentFirst);
 }
 
@@ -454,7 +461,7 @@ void LoadDemo()
     while (!m.samples.empty() && m.samples.back().t > now) m.samples.pop_back();
     // make sure the mouse is discharging at a mid level at "now"
     g_model.now = now;
-    DeviceReading mi{"demo:mouse", "Phevy Demo Mouse", "mouse", "2.4 GHz alıcı"};
+    DeviceReading mi{"demo:mouse", "Phevy Demo Mouse", "mouse", "2.4 GHz receiver"};
     mi.percent = m.samples.empty() ? -1 : m.samples.back().percent;
     g_store->Inject(mi, m.samples);
 
@@ -481,7 +488,7 @@ void LoadDemo()
         Sample s{t, std::min(100, lvl + (int)((t - plug) / 3600.0 * 45) / 10 * 10), true, true, false};
         if (hs.empty() || history::ShouldAppend(hs.back(), s)) hs.push_back(s);
     }
-    DeviceReading hi{"demo:headset", "Demo Kulaklık", "headset", "Bluetooth"};
+    DeviceReading hi{"demo:headset", Narrow(tx(L"Demo Kulaklık", L"Demo Headset")), "headset", "Bluetooth"};
     hi.percent = hs.back().percent;
     hi.charging = true;
     g_store->Inject(hi, hs);
@@ -514,7 +521,7 @@ void LoadDemo()
     kb.onHoursPerDay = 9;
     kb.onFromHour = 6;
     kb.chargeAt = 6;
-    discharging(kb, 12, {"demo:keyboard", "Demo Klavye", "keyboard", "Bluetooth"});
+    discharging(kb, 12, {"demo:keyboard", Narrow(tx(L"Demo Klavye", L"Demo Keyboard")), "keyboard", "Bluetooth"});
 
     // Getting low (amber): earbuds at ~34%.
     sim::Config eb;
@@ -525,13 +532,13 @@ void LoadDemo()
     eb.onFromHour = 8;
     eb.chargeAt = 10;
     eb.chargePerHour = 80;
-    discharging(eb, 34, {"demo:earbuds", "Demo Kulak İçi", "headset", "Bluetooth"});
+    discharging(eb, 34, {"demo:earbuds", Narrow(tx(L"Demo Kulak İçi", L"Demo Earbuds")), "headset", "Bluetooth"});
 
     // Not connected: a controller seen 5 hours ago.
     std::vector<Sample> gs;
     for (int i = 0; i < 40; ++i) gs.push_back({now - 30 * 3600 + i * 600, 84 - i / 8, false, true, false});
     gs.push_back({now - 5 * 3600, 80, false, false, false});
-    DeviceReading gi{"demo:gamepad", "Demo Oyun Kolu", "controller", "Bluetooth"};
+    DeviceReading gi{"demo:gamepad", Narrow(tx(L"Demo Oyun Kolu", L"Demo Controller")), "controller", "Bluetooth"};
     gi.percent = 80;
     gi.connected = false;
     g_store->Inject(gi, gs);
@@ -568,14 +575,14 @@ void ShowMenu()
     auto item = [&](UINT id, const wchar_t *text, bool checked = false) {
         AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0), id, text);
     };
-    item(kCmdShow, L"Paneli aç");
-    item(panel::kCmdRefresh, L"Şimdi yenile");
+    item(kCmdShow, tx(L"Paneli aç", L"Open panel").c_str());
+    item(panel::kCmdRefresh, tx(L"Şimdi yenile", L"Refresh now").c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(kCmdSettings, L"Ayarlar\u2026");
+    item(kCmdSettings, tx(L"Ayarlar\u2026", L"Settings\u2026").c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(kCmdOpenData, L"Veri klasörünü aç");
-    item(kCmdAbout, L"Hakkında ve lisanslar");
-    item(kCmdExit, L"Çıkış");
+    item(kCmdOpenData, tx(L"Veri klasörünü aç", L"Open data folder").c_str());
+    item(kCmdAbout, tx(L"Hakkında ve lisanslar", L"About and licenses").c_str());
+    item(kCmdExit, tx(L"Çıkış", L"Exit").c_str());
     SetMenuDefaultItem(m, kCmdShow, FALSE);
     POINT pt;
     GetCursorPos(&pt);

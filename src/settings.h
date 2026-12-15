@@ -11,10 +11,11 @@ namespace settings {
 
 struct Values
 {
+    int language = 0;         // 0 = follow Windows, 1 = Turkish, 2 = English
     bool autostart = false;   // HKCU ...\Run
     bool notify = true;       // balloon notifications
     bool taskbar = true;      // taskbar widget
-    bool percentFirst = true; // "%50" (Turkish) or "50%"
+    bool percentFirst = true; // "%50" or "50%" (default: by language)
     int lowPercent = 15;      // low-battery notification at or below this level
     int lowMinutes = 60;      // ... or when the predicted remaining use is this short
     bool limit80 = false;     // battery care: remind to unplug at 80%

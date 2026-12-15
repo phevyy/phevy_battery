@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 
 #include "json.h"
+#include "text.h"
 
 namespace source {
 
@@ -93,7 +94,7 @@ void RunEngineInto(const std::wstring &exe, unsigned timeoutMs, Result &r)
 {
     if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
     {
-        r.error = L"Motor bulunamadı: engine\\BatteryHub.exe";
+        r.error = tx(L"Motor bulunamadı: engine\\BatteryHub.exe", L"Engine not found: engine\\BatteryHub.exe");
         return;
     }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
@@ -101,7 +102,7 @@ void RunEngineInto(const std::wstring &exe, unsigned timeoutMs, Result &r)
     // A big pipe buffer so the child never blocks on a full pipe while we wait for it to exit.
     if (!CreatePipe(&rd, &wr, &sa, 1 << 20))
     {
-        r.error = L"Motor başlatılamadı (pipe)";
+        r.error = tx(L"Motor başlatılamadı (pipe)", L"Could not start the engine (pipe)");
         return;
     }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
@@ -127,7 +128,7 @@ void RunEngineInto(const std::wstring &exe, unsigned timeoutMs, Result &r)
     if (!started)
     {
         CloseHandle(rd);
-        r.error = L"Motor başlatılamadı";
+        r.error = tx(L"Motor başlatılamadı", L"Could not start the engine");
         return;
     }
     CloseHandle(pi.hThread);
@@ -149,7 +150,7 @@ void RunEngineInto(const std::wstring &exe, unsigned timeoutMs, Result &r)
         r.ok = true;
         r.kind = Kind::Engine;
     }
-    else r.error = L"Motor yanıtı okunamadı";
+    else r.error = tx(L"Motor yanıtı okunamadı", L"Could not read the engine's answer");
 }
 
 } // namespace

@@ -63,14 +63,14 @@ std::wstring StatusChip(const panel::Row &r, Color &c, const Theme &t)
 {
     const auto &in = r.insight;
     int p = in.percent;
-    if (!r.info.connected) { c = t.sub; return L"Bağlı değil"; }
-    if (in.charging) { c = t.blue; return p >= 100 ? L"Doldu" : L"Şarj oluyor"; }
-    if (r.info.asleep) { c = t.sub; return L"Uykuda"; }
-    if (p < 0) { c = t.sub; return L"Bilinmiyor"; }
-    if (p <= 20) { c = t.red; return L"Düşük pil"; }
-    if (p <= 40) { c = t.amber; return L"Orta"; }
+    if (!r.info.connected) { c = t.sub; return tx(L"Bağlı değil", L"Not connected"); }
+    if (in.charging) { c = t.blue; return p >= 100 ? tx(L"Doldu", L"Full") : tx(L"Şarj oluyor", L"Charging"); }
+    if (r.info.asleep) { c = t.sub; return tx(L"Uykuda", L"Asleep"); }
+    if (p < 0) { c = t.sub; return tx(L"Bilinmiyor", L"Unknown"); }
+    if (p <= 20) { c = t.red; return tx(L"Düşük pil", L"Low battery"); }
+    if (p <= 40) { c = t.amber; return tx(L"Orta", L"Medium"); }
     c = t.green;
-    return L"İyi durumda";
+    return tx(L"İyi durumda", L"Good");
 }
 
 void Tile(Graphics &g, const Theme &t, const Fonts &f, const RectF &r, const std::wstring &label,
@@ -185,13 +185,13 @@ void DrawChart(Graphics &g, const Theme &t, const Fonts &f, const RectF &area, C
         g.FillEllipse(&dot, p.X - S(3.5f), p.Y - S(3.5f), S(7), S(7));
     }
     if (runs.empty())
-        Text(g, L"Son 24 saatte veri yok", small, t.sub, a, StringAlignmentCenter, StringAlignmentCenter);
+        Text(g, tx(L"Son 24 saatte veri yok", L"No data in the last 24 hours"), small, t.sub, a, StringAlignmentCenter, StringAlignmentCenter);
 
     // Time axis.
     float ty = a.Y + a.Height + S(6);
-    Text(g, L"24 sa önce", small, t.sub, RectF(a.X, ty, S(90), S(14)));
-    Text(g, L"12 sa", small, t.sub, RectF(a.X + a.Width / 2 - S(30), ty, S(60), S(14)), StringAlignmentCenter);
-    Text(g, L"Şimdi", small, t.sub, RectF(a.X + a.Width - S(60), ty, S(60), S(14)), StringAlignmentFar);
+    Text(g, tx(L"24 sa önce", L"24 h ago"), small, t.sub, RectF(a.X, ty, S(90), S(14)));
+    Text(g, tx(L"12 sa", L"12 h"), small, t.sub, RectF(a.X + a.Width / 2 - S(30), ty, S(60), S(14)), StringAlignmentCenter);
+    Text(g, tx(L"Şimdi", L"Now"), small, t.sub, RectF(a.X + a.Width - S(60), ty, S(60), S(14)), StringAlignmentFar);
 }
 
 void Render()
@@ -273,9 +273,9 @@ void Render()
     Font name(&f.semi, S(14.5f), FontStyleRegular, UnitPixel);
     Font sub(&f.ui, S(12), FontStyleRegular, UnitPixel);
     Text(g, Widen(r.info.name), name, t.text, RectF(x0 + S(48), Y(16), w - S(48), S(20)));
-    std::wstring conn = Widen(r.info.via);
+    std::wstring conn = ViaText(r.info.via);
     if (!r.info.connected) conn += L" · " + FormatAgo(g_now - r.lastSeen);
-    else conn += L" · bağlı";
+    else conn += tx(L" · bağlı", L" · connected");
     Text(g, conn, sub, t.sub, RectF(x0 + S(48), Y(36), w - S(48), S(17)));
 
     // Big number and status chip.
@@ -311,12 +311,12 @@ void Render()
 
     // Tiles: remaining / health / full charge.
     float tw = (w - S(16)) / 3, ty = Y(136), th = S(50);
-    std::wstring remainLabel = in.charging ? L"Dolmasına" : L"Kalan";
-    std::wstring remain = L"Öğreniyor";
+    std::wstring remainLabel = in.charging ? tx(L"Dolmasına", L"Full in") : tx(L"Kalan", L"Remaining");
+    std::wstring remain = tx(L"Öğreniyor", L"Learning");
     Color remainColor = t.sub;
     if (in.charging && r.info.connected)
     {
-        if (in.percent >= 100) remain = L"Doldu", remainColor = t.blue;
+        if (in.percent >= 100) remain = tx(L"Doldu", L"Full"), remainColor = t.blue;
         else if (in.toFullHours > 0) remain = L"≈ " + FormatHours(in.toFullHours), remainColor = t.text;
     }
     else if (in.remainingHours > 0) remain = L"≈ " + FormatHours(in.remainingHours), remainColor = t.text;
@@ -329,37 +329,41 @@ void Render()
         health = panel::PercentText(in.healthPct);
         healthColor = in.healthPct >= 80 ? t.green : in.healthPct >= 60 ? t.amber : t.red;
     }
-    else health = std::to_wstring(in.healthSegments) + L"/" + std::to_wstring(analytics::kHealthMinSegments) + L" şarj";
-    Tile(g, t, f, RectF(x0 + tw + S(8), ty, tw, th), L"Pil sağlığı", health, healthColor);
+    else
+        health = std::to_wstring(in.healthSegments) + L"/" + std::to_wstring(analytics::kHealthMinSegments) +
+                 tx(L" şarj", L" charges");
+    Tile(g, t, f, RectF(x0 + tw + S(8), ty, tw, th), tx(L"Pil sağlığı", L"Battery health"), health, healthColor);
 
-    Tile(g, t, f, RectF(x0 + 2 * (tw + S(8)), ty, tw, th), L"Tam şarj",
+    Tile(g, t, f, RectF(x0 + 2 * (tw + S(8)), ty, tw, th), tx(L"Tam şarj", L"Full charge"),
          in.fullChargeHours > 0 ? L"≈ " + FormatHours(in.fullChargeHours) : std::wstring(L"—"),
          in.fullChargeHours > 0 ? t.text : t.sub);
 
     // One line of context under the tiles.
     std::wstring note;
-    if (!in.charging && in.remainingDays > 0) note = L"Bu tempoyla ≈ " + FormatDays(in.remainingDays) + L" yeter";
+    if (!in.charging && in.remainingDays > 0)
+        note = tx(L"Bu tempoyla ≈ ", L"At this pace it lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
     if (in.cycles >= 0.1)
-        note += (note.empty() ? L"" : L" · ") + FormatDecimal(in.cycles, 1) + L" şarj döngüsü";
+        note += (note.empty() ? L"" : L" · ") + FormatDecimal(in.cycles, 1) + tx(L" şarj döngüsü", L" charge cycles");
     if (note.empty())
-        note = in.healthPct < 0 ? L"Tahminler kullandıkça netleşir" : L"";
+        note = in.healthPct < 0 ? tx(L"Tahminler kullandıkça netleşir", L"Predictions improve as you use it") : L"";
     Text(g, note, sub, t.sub, RectF(x0, Y(194), w, S(17)));
 
     // Chart.
     Font section(&f.semi, S(12), FontStyleRegular, UnitPixel);
-    Text(g, L"Son 24 saat", section, t.sub, RectF(x0, Y(214), w / 2, S(16)));
+    Text(g, tx(L"Son 24 saat", L"Last 24 hours"), section, t.sub, RectF(x0, Y(214), w / 2, S(16)));
     {
         // legend: level and charging
         Font lg(&f.ui, S(10.5f), FontStyleRegular, UnitPixel);
         float lx = x0 + w;
-        float wch = TextWidth(g, L"şarj", lg);
+        std::wstring chargeWord = tx(L"şarj", L"charging"), levelWord = tx(L"seviye", L"level");
+        float wch = TextWidth(g, chargeWord, lg);
         lx -= wch;
-        Text(g, L"şarj", lg, t.sub, RectF(lx, Y(215), wch + S(2), S(14)));
+        Text(g, chargeWord, lg, t.sub, RectF(lx, Y(215), wch + S(2), S(14)));
         SolidBrush b1(t.blue);
         g.FillEllipse(&b1, lx - S(10), Y(219.5f), S(6), S(6));
-        float wlv = TextWidth(g, L"seviye", lg);
+        float wlv = TextWidth(g, levelWord, lg);
         lx -= S(18) + wlv;
-        Text(g, L"seviye", lg, t.sub, RectF(lx, Y(215), wlv + S(2), S(14)));
+        Text(g, levelWord, lg, t.sub, RectF(lx, Y(215), wlv + S(2), S(14)));
         SolidBrush b2(chartColor);
         g.FillEllipse(&b2, lx - S(10), Y(219.5f), S(6), S(6));
     }

@@ -51,7 +51,7 @@ void DrawSpark(Graphics &g, const Theme &t, const Row &r, const RectF &box, cons
 {
     // "48 sa" caption on the left, the chart to its right.
     Font small(&fonts.ui, S(10), FontStyleRegular, UnitPixel);
-    Text(g, L"48 sa", small, WithAlpha(t.sub, 170), RectF(box.X, box.Y, S(30), box.Height), StringAlignmentNear,
+    Text(g, tx(L"48 sa", L"48 h"), small, WithAlpha(t.sub, 170), RectF(box.X, box.Y, S(30), box.Height), StringAlignmentNear,
          StringAlignmentCenter);
     const RectF a(box.X + S(32), box.Y, box.Width - S(32), box.Height);
     const int64_t span = 48 * 3600;
@@ -102,7 +102,7 @@ void DrawSpark(Graphics &g, const Theme &t, const Row &r, const RectF &box, cons
         }
     }
     if (!any)
-        Text(g, L"Grafik veri biriktikçe burada belirecek", small, WithAlpha(t.sub, 200), a, StringAlignmentCenter,
+        Text(g, tx(L"Grafik veri biriktikçe burada belirecek", L"The chart fills in as data comes in"), small, WithAlpha(t.sub, 200), a, StringAlignmentCenter,
              StringAlignmentCenter);
 }
 
@@ -145,11 +145,11 @@ void DrawCard(Graphics &g, const Theme &t, const Row &r, const RectF &c, const F
     Font name(&fonts.semi, S(14), FontStyleRegular, UnitPixel);
     Font sub(&fonts.ui, S(12), FontStyleRegular, UnitPixel);
     Text(g, Widen(r.info.name), name, conn ? t.text : t.sub, RectF(x + S(48), y, nameW, S(19)));
-    std::wstring subText = Widen(r.info.via);
+    std::wstring subText = ViaText(r.info.via);
     if (!conn)
-        subText = L"Bağlı değil · " + FormatAgo(g_model->now - r.lastSeen) +
+        subText = tx(L"Bağlı değil · ", L"Not connected · ") + FormatAgo(g_model->now - r.lastSeen) +
                   (subText.empty() ? L"" : L" · " + subText);
-    else if (r.info.asleep) subText += L" · uyku modunda";
+    else if (r.info.asleep) subText += tx(L" · uyku modunda", L" · asleep");
     Text(g, subText, sub, t.sub, RectF(x + S(48), y + S(19), nameW, S(17)));
     if (!conn) return;
 
@@ -201,7 +201,7 @@ void Paint(HWND hwnd, HDC hdc)
         Font sub(&fonts.ui, S(12), FontStyleRegular, UnitPixel);
         Text(g, L"Phevy Battery", title, t.text, RectF(S(16), S(12), W - S(110), S(22)));
         std::wstring status = g_model ? g_model->status : L"";
-        if (g_model && g_model->busy) status = L"Güncelleniyor…";
+        if (g_model && g_model->busy) status = tx(L"Güncelleniyor…", L"Updating…");
         Text(g, status, sub, t.sub, RectF(S(16), S(34), W - S(110), S(17)));
         g_refreshRect = RectF(W - S(16) - S(32), S(13), S(32), S(32));
         g_settingsRect = RectF(g_refreshRect.X - S(36), S(13), S(32), S(32));
@@ -220,9 +220,11 @@ void Paint(HWND hwnd, HDC hdc)
             RectF box(x, y, cw, S(kEmpty - kMargin));
             FillRound(g, box, S(10), t.card);
             Font name(&fonts.semi, S(14), FontStyleRegular, UnitPixel);
-            Text(g, g_model && g_model->busy ? L"Cihazlar aranıyor…" : L"Pil bilgisi veren cihaz bulunamadı",
+            Text(g, g_model && g_model->busy ? tx(L"Cihazlar aranıyor…", L"Looking for devices…")
+                                             : tx(L"Pil bilgisi veren cihaz bulunamadı", L"No devices with battery info found"),
                  name, t.text, RectF(box.X, box.Y + S(20), box.Width, S(20)), StringAlignmentCenter);
-            Text(g, L"Kablosuz cihazını aç; ilk okuma birkaç saniye sürebilir.", sub, t.sub,
+            Text(g, tx(L"Kablosuz cihazını aç; ilk okuma birkaç saniye sürebilir.",
+                       L"Turn on your wireless device; the first read can take a few seconds."), sub, t.sub,
                  RectF(box.X, box.Y + S(44), box.Width, S(18)), StringAlignmentCenter);
         }
         else
@@ -349,29 +351,29 @@ std::wstring PredictionText(const Row &r)
     const auto &in = r.insight;
     if (in.charging)
     {
-        if (in.percent >= 100) return L"Doldu — şarjdan çıkarabilirsin";
-        if (in.toFullHours > 0) return L"Dolmasına ≈ " + FormatHours(in.toFullHours);
-        return L"Şarj oluyor · dolma süresi öğreniliyor";
+        if (in.percent >= 100) return tx(L"Doldu — şarjdan çıkarabilirsin", L"Full — you can unplug it");
+        if (in.toFullHours > 0) return tx(L"Dolmasına ≈ ", L"Full in ≈ ") + FormatHours(in.toFullHours);
+        return tx(L"Şarj oluyor · dolma süresi öğreniliyor", L"Charging · learning how long it takes");
     }
     if (in.remainingHours > 0)
     {
-        std::wstring s = L"≈ " + FormatHours(in.remainingHours) + L" kullanım";
-        if (in.remainingDays > 0) s += L" · ≈ " + FormatDays(in.remainingDays) + L" yeter";
+        std::wstring s = L"≈ " + FormatHours(in.remainingHours) + tx(L" kullanım", L" of use");
+        if (in.remainingDays > 0) s += tx(L" · ≈ ", L" · lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
         return s;
     }
-    return L"Kalan süre öğreniliyor — biraz kullanım gerekli";
+    return tx(L"Kalan süre öğreniliyor — biraz kullanım gerekli", L"Learning the remaining time — needs a little use");
 }
 
 std::wstring HealthText(const Row &r)
 {
     const auto &in = r.insight;
     std::wstring s;
-    if (in.healthPct >= 0) s = L"Pil sağlığı " + PercentText(in.healthPct);
+    if (in.healthPct >= 0) s = tx(L"Pil sağlığı ", L"Battery health ") + PercentText(in.healthPct);
     else
-        s = L"Sağlık öğreniliyor (" + std::to_wstring(in.healthSegments) + L"/" +
-            std::to_wstring(analytics::kHealthMinSegments) + L" şarj)";
-    if (in.fullChargeHours > 0) s += L" · tam şarj ≈ " + FormatHours(in.fullChargeHours);
-    if (in.cycles >= 0.1) s += L" · " + FormatDecimal(in.cycles, 1) + L" döngü";
+        s = tx(L"Sağlık öğreniliyor (", L"Learning health (") + std::to_wstring(in.healthSegments) + L"/" +
+            std::to_wstring(analytics::kHealthMinSegments) + tx(L" şarj)", L" charges)");
+    if (in.fullChargeHours > 0) s += tx(L" · tam şarj ≈ ", L" · full charge ≈ ") + FormatHours(in.fullChargeHours);
+    if (in.cycles >= 0.1) s += L" · " + FormatDecimal(in.cycles, 1) + tx(L" döngü", L" cycles");
     return s;
 }
 
