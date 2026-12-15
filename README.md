@@ -1,145 +1,143 @@
+**English** · [Türkçe](README.tr.md)
+
 # Phevy Battery
 
-Kablosuz mouse ve kulaklıkların (2.4 GHz dongle ve Bluetooth) pil seviyesini, **kalan süre tahminini** ve
-**pil sağlığını** Windows sistem tepsisinden gösteren küçük bir uygulama.
+A small Windows app that shows the battery level, the **predicted remaining use** and the **battery health**
+of your wireless mice and headsets (2.4 GHz dongle and Bluetooth) on the taskbar and in the system tray.
 
-![panel](docs/panel.png)
+![panel](docs/panel_en.png)
 
-## Özellikler
+## Features
 
-- **Görev çubuğu widget'ı:** saatin solunda her cihaz için ikon, yüzde ve altında ince bir pil çubuğu
-  (düşük pilde kırmızı, şarjda mavi ve ⚡). Üzerine gelince tahminler görünür, tıklayınca panel açılır,
-  sağ tıklayınca menü gelir. Windows 10'da uygulama düğmeleri widget'ın altına girmesin diye görev listesi
-  daraltılır, çıkışta eski hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir.
-  Menüden kapatılabilir ("Görev çubuğunda göster").
-- **Hover kartı:** widget'ta bir cihazın üzerine gelince yumuşak geçişle bir kart açılır. Kartta şunlar
-  var: büyük yüzde ve durum etiketi ("İyi durumda", "Şarj oluyor", "Düşük pil"), gradyanlı pil çubuğu,
-  **Kalan / Pil sağlığı / Tam şarj** kutucukları, bu tempoyla kaç gün yeteceği ve şarj döngüsü sayısı,
-  ızgaralı ve eksen etiketli **son 24 saat** grafiği (şarj anları mavi, "şimdi" noktası vurgulu).
-- **Kalan süre tahmini:** "≈ 5 sa 20 dk kullanım · ≈ 2 gün yeter". Uygulama, cihazın gerçek kullanımından
-  öğrenir. Önce o cihazın geçmiş ortalamasını kullanır, pil boşaldıkça mevcut şarja daha çok güvenir.
-- **Şarj süresi:** "Dolmasına ≈ 40 dk".
-- **Pil sağlığı:** Tam bir şarjın bugün kaç saat kullanım verdiği, cihazı ilk tanıdığımız döneme göre
-  karşılaştırılır ("Pil sağlığı %89 · tam şarj ≈ 41 sa · 15 döngü"). Sağlığın hesaplanması için 4 tam
-  boşalma gerekir.
-- **Akıllı bildirimler:** "Mouse'un pili azalıyor, tahminen ≈ 50 dk kaldı" ve "Kulaklık doldu, şarjdan çıkarabilirsin".
-  İsteğe bağlı **pil koruma** modu %80'de hatırlatır.
-- **48 saatlik grafik:** Her cihazın son iki günü, şarj anları mavi renkte.
-- **Ayarlar penceresi** (tepsi menüsü > Ayarlar… ya da paneldeki ⚙): Windows ile başlatma, bildirimler,
-  görev çubuğu widget'ı, yüzde biçimi (`%50` / `50%`), **hangi cihazların görev çubuğunda görüneceği**,
-  düşük pil eşiği (%5–50), kalan süre uyarısı (15 dk – 3 sa), pil koruma (%80) ve dongle'lı cihazlar için
-  okuma aralığı (2–15 dk). Değişiklikler anında uygulanır; ayarlar `HKCU\Software\PhevyBattery` altında.
-- Açık/koyu tema ve yüksek DPI desteği.
+- **Taskbar widget:** an icon, the percentage and a thin level bar per device, left of the clock (amber at
+  40%, red at 20%, blue with ⚡ while charging). Click for the panel, right-click for the menu. On
+  Windows 10 the task list is narrowed so app buttons never slide under the widget, and restored on exit.
+  If BatteryHub's own widget is there too, it sits to its left.
+- **Hover card:** rest the mouse on a device in the widget and a card fades in: a big percentage with a
+  status chip, a gradient level bar, **Remaining / Battery health / Full charge** tiles, how long it lasts
+  at your pace, charge cycles and a **last 24 hours** chart with a grid (charging in blue).
+- **Remaining-use prediction:** "≈ 5 h 20 min of use · lasts ≈ 2 days". The app learns from how you actually
+  use each device: it starts from the device's own history and trusts the current charge more as it drains.
+- **Time to full:** "Full in ≈ 40 min".
+- **Battery health:** how many hours of use a full charge gives today, compared with when the device was
+  first learned ("Battery health 89% · full charge ≈ 41 h · 15 cycles"). Needs 4 full discharges.
+- **Smart notifications:** "Mouse battery is low · about 50 min of use left", "Headset is fully charged",
+  and optional **battery care** (a reminder at 80%).
+- **Panel:** level, prediction, health and a 48-hour chart for every device.
+- **Settings** (tray menu > Settings… or ⚙ in the panel): language, start with Windows, notifications,
+  taskbar widget, percent style (`50%` / `%50`), which devices appear on the taskbar, low battery
+  threshold, remaining-time alert, battery care and the read interval for dongle devices. Changes apply
+  right away; settings live under `HKCU\Software\PhevyBattery`.
+- **English and Turkish interface:** follows the Windows display language by default; can be changed in
+  the settings.
+- Light/dark theme and high DPI support.
 
-## Performans
+## Performance
 
-Uygulamanın bilgisayarı yavaşlatmaması temel hedef:
+Staying out of the way is a core goal:
 
 | | |
 |---|---|
-| Dosya boyutu | ~320 KB (motor hariç) |
-| Bellek | ~1–3 MB (panel kapalıyken) |
-| İşlemci | Kendi döngüsü yok. 5 dakikada bir motor **en düşük öncelikte** birkaç saniye çalışır (~0,1 sn CPU) |
-| BatteryHub açıksa | Aradaki güncellemeler için dakikada bir BatteryHub'ın `status.json` dosyası okunur (~1 ms). Motor yine 5 dakikada bir çalışır, çünkü o dosya yalnızca BatteryHub widget'ında görünen cihazları içerir |
-| Cihaz bağlanınca | Bluetooth kulaklık bağlandığında ya da dongle takıldığında ~6 sn sonra hemen okunur (Windows cihaz bildirimi, art arda gelen bildirimler tek okumaya iner) |
-| Görev çubuğu | Widget yalnızca değer değişince yeniden çizilir; yerleşim kontrolü saniyede bir birkaç pencere ölçümüdür (20 sn'de 0 ms CPU ölçüldü) |
-| Diğer | Windows "verimlilik modu" (EcoQoS) açık, uyku sırasında hiçbir iş yapılmaz, oturum açılışında ilk okuma 60 sn ertelenir |
+| Size | ~390 KB (without the engine) |
+| Memory | ~2–4 MB |
+| Bluetooth headsets | Read from Windows: ~2 ms, no radio traffic; every minute and right when they connect |
+| Dongle devices | The engine runs for a few seconds every 5 minutes (configurable): ~0.1 s of CPU, the rest is waiting |
+| When a device connects | Read ~4 s after Windows' device notification; a burst of notifications becomes one read |
+| Taskbar | The widget is redrawn only when a value changes and follows the taskbar layout through events (0 events when idle) |
+| Other | Windows efficiency mode (EcoQoS), no work at all while the PC sleeps, first read 60 s after sign-in |
 
-## Mimari (hibrit)
+## Architecture (hybrid)
 
 ```
-PhevyBattery.exe  (bizim kodumuz: arayüz, geçmiş, tahmin, sağlık, Bluetooth okuyucu)
-   ├── Bluetooth okuyucu (src/bluetooth.*)           Windows cihaz özellikleri, ~2 ms, motor gerekmez
-   │  yalnızca JSON okur
-   ├── %LOCALAPPDATA%\WirelessBattery\status.json   (BatteryHub açıksa)
-   └── engine\BatteryHub.exe --json                 (değiştirilmemiş GPL-3 motor, ayrı süreç: dongle'lar vb.)
+PhevyBattery.exe   interface, history, predictions, health (our code, MIT)
+   ├── Bluetooth reader (src/bluetooth.*)           Windows device properties, no engine needed
+   ├── %LOCALAPPDATA%\WirelessBattery\status.json  when BatteryHub is running (JSON only)
+   └── engine\BatteryHub.exe --json                unmodified GPL-3.0 engine, separate process (dongles)
 ```
 
-**Kendi Bluetooth okuyucumuz:** Klasik Bluetooth kulaklıklar pillerini Hands-Free profiliyle bildirir; Windows
-son değeri kulaklığın Hands-Free düğümünde bir cihaz özelliği olarak saklar (Ayarlar > Bluetooth'ta görünen
-yüzde). Okuyucu bunu ve cihazın bağlı olup olmadığını Windows'un yapılandırma API'siyle (cfgmgr32) okur:
-radyo trafiği yok, birkaç milisaniye. Bu cihazlar için motorun değeri yerine bizimki kullanılır.
-Bluetooth LE (GATT Battery Service) desteği henüz yok.
+**Our own Bluetooth reader:** classic Bluetooth headsets report their battery over the Hands-Free Profile,
+and Windows keeps the last value as a device property (the percentage shown in Settings > Bluetooth). The
+reader gets it, with the connection state, through Windows' configuration manager API (cfgmgr32). For these
+devices our reading replaces the engine's. Bluetooth LE (GATT Battery Service) is not supported yet.
 
-Cihazlarla konuşan kısım [BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) motoru.
-190'dan fazla marka ve modeli destekliyor. Motor **hiç değiştirilmeden**, ayrı bir program olarak
-`engine\` klasöründe, lisansı ve kaynak kodu bağlantısıyla birlikte dağıtılır (`engine\ENGINE_SOURCE.txt`).
-Phevy Battery motorla yalnızca belgelenmiş `--json` çıktısı üzerinden konuşur ve içinde BatteryHub kodu
-bulunmaz. Bu sayede kendi kodumuzun lisansını kendimiz seçebiliriz.
+**The engine:** the part that talks to dongle devices is
+[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor), which supports more than 190
+brands and models. It is shipped **unmodified** as a separate program in `engine\`, with its license and a
+link to its source. Phevy Battery talks to it only through its documented `--json` output and contains no
+BatteryHub code.
 
-**Kural:** BatteryHub kaynak kodundan bu depoya kod kopyalanmaz, çevrilmez, uyarlanmaz. Kendi
-sürücülerimizi yazarken yalnızca standartlar (Bluetooth Battery Service, HID) ve üreticilerin resmi
-dokümanları gibi bağımsız kaynaklar kullanılır.
+**Rule:** no code is copied, translated or adapted from BatteryHub's source into this repository. Our own
+drivers are written only from standards (Bluetooth, HID) and manufacturers' official documentation.
 
-### Kaynak dosyaları
+### Source files
 
-| Dosya | Görev |
+| File | Purpose |
 |---|---|
-| `src/analytics.*` | Tahmin ve sağlık hesapları (saf C++, test edilebilir) |
-| `src/history.*` | Cihaz başına CSV geçmişi (`%LOCALAPPDATA%\PhevyBattery\history`) |
-| `src/source.*` | status.json okuma / motoru düşük öncelikte çalıştırma |
-| `src/bluetooth.*` | Kendi Bluetooth pil okuyucumuz (Hands-Free kulaklıklar) |
-| `src/settings.*` | Ayarların saklanması ve ayarlar penceresi |
-| `src/panel.*` | Açılır panel (GDI+) |
-| `src/taskbar.*` | Görev çubuğu widget'ı (şeffaf, görev çubuğunun alt penceresi) |
-| `src/hovercard.*` | Widget üzerine gelince açılan cihaz kartı |
-| `src/draw.*` | Ortak tema ve çizim yardımcıları |
-| `src/main.cpp` | Tepsi ikonu, zamanlayıcı, uyku/uyanma, bildirimler, ayarlar |
-| `src/simulate.*` | Sentetik cihaz geçmişi (testler ve `--demo`) |
+| `src/analytics.*` | Predictions and health (plain C++, unit tested) |
+| `src/history.*` | Per-device CSV history (`%LOCALAPPDATA%\PhevyBattery\history`) |
+| `src/source.*` | Running the engine and reading BatteryHub's status file |
+| `src/bluetooth.*` | Our Bluetooth battery reader (Hands-Free headsets) |
+| `src/settings.*` | Settings storage and the settings window |
+| `src/panel.*` | Pop-up panel (GDI+) |
+| `src/taskbar.*` | Taskbar widget |
+| `src/hovercard.*` | Device card shown when hovering the widget |
+| `src/draw.*` | Shared theme and drawing helpers |
+| `src/text.*` | Language (English/Turkish), durations and number formats |
+| `src/main.cpp` | Tray icon, read scheduling, sleep/wake, notifications |
+| `src/simulate.*` | Simulated device histories (tests and `--demo`) |
 
-## Derleme
+## Building
 
-Gerekenler: MinGW-w64 (`scoop install mingw`) ve PowerShell.
+Requirements: MinGW-w64 (`scoop install mingw`) and PowerShell.
 
 ```bat
-powershell -ExecutionPolicy Bypass -File scripts\fetch-engine.ps1   :: motoru indirir ve SHA-256 ile doğrular
-build.bat test                                                        :: birim testleri
+powershell -ExecutionPolicy Bypass -File scripts\fetch-engine.ps1   :: downloads the engine, checks its SHA-256
+build.bat test                                                        :: unit tests
 build.bat                                                             :: PhevyBattery.exe
-powershell -ExecutionPolicy Bypass -File scripts\package.ps1         :: dist\PhevyBattery-<sürüm>.zip (taşınabilir)
-powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 :: dist\PhevyBattery-Setup-<sürüm>.exe (kurulum)
+powershell -ExecutionPolicy Bypass -File scripts\package.ps1         :: dist\PhevyBattery-<version>.zip (portable)
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1 :: dist\PhevyBattery-Setup-<version>.exe
 ```
 
-Sürüm numarasının tek kaynağı `VERSION` dosyasıdır (`1.2.3` biçiminde). `build.bat` ondan `build\version.h` üretir; exe'nin sürüm bilgisi, ayarlar penceresi, zip ve kurulum dosyası buradan beslenir. Yeni sürüm için yalnızca `VERSION` değiştirilir.
+The `VERSION` file (`1.2.3` format) is the only place that holds the version: `build.bat` turns it into
+`build\version.h`, which feeds the exe's version info, the settings window, the zip and the installer.
 
-### Kurulum programı
+Source files are UTF-8 (MSVC needs `/utf-8`).
+
+### Installer
 
 `installer\PhevyBattery.iss` ([Inno Setup](https://jrsoftware.org/isinfo.php): `scoop install extras/inno-setup`):
 
-- Yönetici izni istemez; `%LOCALAPPDATA%\Programs\Phevy Battery` klasörüne, yalnızca o kullanıcıya kurulur.
-- Türkçe / İngilizce; Başlat menüsü kısayolu; isteğe bağlı "Windows açılınca başlat".
-- Bilgi sayfası BatteryHub motorunun GPL lisansını ve kaynak kodu bağlantısını belirtir.
-- Güncellemede ve kaldırmada çalışan uygulamayı düzgünce kapatır (görev çubuğu eski hâline döner).
-- Kaldırıcı başlangıç kaydını siler ve pil geçmişinin de silinip silinmeyeceğini sorar (varsayılan: hayır).
-- Sessiz kurulum: `PhevyBattery-Setup-<sürüm>.exe /VERYSILENT /TASKS="autostart"`
+- No administrator rights: installs for the current user into `%LOCALAPPDATA%\Programs\Phevy Battery`.
+- English / Turkish; Start menu shortcut; optional "Start with Windows".
+- Closes a running copy cleanly before updating and on uninstall (the taskbar gets its space back).
+- The uninstaller removes the startup entry and asks whether to delete the battery history too (default: no).
+- Silent install: `PhevyBattery-Setup-<version>.exe /VERYSILENT /TASKS="autostart"`
 
-Kurulum dosyası imzalı değildir: ilk çalıştırmada Windows SmartScreen "Bilinmeyen yayımcı" uyarısı gösterir
-("Ek bilgi" > "Yine de çalıştır"). Uyarının kalkması için bir kod imzalama sertifikası gerekir.
+The installer is not code-signed, so Windows SmartScreen warns on first run ("More info" > "Run anyway").
 
-Kaynak dosyalar UTF-8'dir (MSVC ile derlenecekse `/utf-8` gerekir).
-
-## Komut satırı
+## Command line
 
 ```
-PhevyBattery.exe            tepside çalışır
-PhevyBattery.exe --show     açılışta paneli gösterir
-PhevyBattery.exe --demo     sentetik verilerle demo (ekran görüntüsü, tasarım)
-PhevyBattery.exe --log      tanılama günlüğü: %LOCALAPPDATA%\PhevyBattery\debug.log
+PhevyBattery.exe            runs in the tray
+PhevyBattery.exe --show     opens the panel at start
+PhevyBattery.exe --demo     simulated devices (screenshots, design work)
+PhevyBattery.exe --log      diagnostics log: %LOCALAPPDATA%\PhevyBattery\debug.log
 ```
 
-## Lisans
+## License
 
-Phevy Battery'nin kendi kodu [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+Phevy Battery's own code is licensed under the [MIT License](LICENSE).
 
-`engine\` klasöründe dağıtılan BatteryHub bu lisansın kapsamında değildir: kendi lisansı olan
-[GPL-3.0](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/LICENSE) geçerlidir
-(ayrıntılar: [NOTICE.txt](NOTICE.txt)).
+BatteryHub, shipped in `engine\`, is not covered by it and keeps its own license,
+[GPL-3.0](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/LICENSE)
+(details in [NOTICE.txt](NOTICE.txt)).
 
-## Yol haritası
+## Roadmap
 
-- [x] Kendi Bluetooth okuyucumuz: Hands-Free kulaklıklar (motor gerekmez)
-- [ ] Bluetooth LE cihazlar için GATT Battery Service (test edecek bir BLE cihaz gerekiyor)
-- [ ] Popüler dongle'lı mouse'lar için kendi sürücülerimiz (resmi/bağımsız dokümanlardan).
-- [ ] Pil sağlığı raporu: aylık kapasite grafiği.
-- [x] Ayarlar penceresi
-- [ ] İngilizce arayüz.
-- [x] Kurulum programı
+- [x] Our own Bluetooth reader: Hands-Free headsets
+- [x] Settings window
+- [x] Installer
+- [x] English interface
+- [ ] GATT Battery Service for Bluetooth LE devices
+- [ ] Our own drivers for popular dongle mice (from official/independent documentation)
+- [ ] Battery health report: monthly capacity chart
