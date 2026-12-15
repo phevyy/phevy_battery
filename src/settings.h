@@ -22,6 +22,7 @@ struct Values
     int pollMinutes = 5;      // engine read interval
     int widgetStyle = 0;      // widget::Style: 0 classic, 1 compact, 2 ring, 3 battery
     bool connBadge = true;    // Bluetooth / receiver badge on the taskbar icons
+    bool autoUpdate = true;   // look for updates on GitHub once a day
 };
 
 Values Load();

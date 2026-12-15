@@ -8,12 +8,6 @@ if not exist build mkdir build
 
 set CXXFLAGS=-std=c++17 -Wall -Wextra -Wno-missing-field-initializers -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -DUNICODE -D_UNICODE
 
-if /i "%~1"=="test" (
-    g++ %CXXFLAGS% -O1 -static tests\test_main.cpp src\simulate.cpp src\analytics.cpp src\json.cpp src\source.cpp src\history.cpp src\text.cpp src\log.cpp -o build\tests.exe || exit /b 1
-    build\tests.exe
-    exit /b %errorlevel%
-)
-
 rem Version: from the VERSION file (one line, MAJOR.MINOR.PATCH) into build\version.h, which the exe's
 rem version resource (res\app.rc) and the code include. Nothing else holds a version number.
 set "APP_VERSION="
@@ -27,9 +21,15 @@ for /f "tokens=1-3 delims=." %%a in ("%APP_VERSION%") do set "V_MAJOR=%%a" & set
     echo #define APP_VERSION_NUM %V_MAJOR%,%V_MINOR%,%V_PATCH%,0
 )
 
+if /i "%~1"=="test" (
+    g++ %CXXFLAGS% -O1 -static tests\test_main.cpp src\simulate.cpp src\analytics.cpp src\json.cpp src\source.cpp src\history.cpp src\text.cpp src\log.cpp src\update.cpp -Ibuild -o build\tests.exe -lwinhttp -lbcrypt || exit /b 1
+    build\tests.exe
+    exit /b %errorlevel%
+)
+
 windres -i res\app.rc -o build\app_res.o --include-dir res --include-dir build || exit /b 1
 g++ %CXXFLAGS% -Ibuild -Os -municode -mwindows -static -s -ffunction-sections -fdata-sections -Wl,--gc-sections ^
-    src\main.cpp src\panel.cpp src\taskbar.cpp src\widget.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp ^
+    src\main.cpp src\panel.cpp src\taskbar.cpp src\widget.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\update.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp ^
     build\app_res.o -o PhevyBattery.exe ^
-    -lgdiplus -lshcore -lshell32 -lole32 -luser32 -lgdi32 -ladvapi32 -ldwmapi -lcomctl32 -lcfgmgr32 || exit /b 1
+    -lgdiplus -lshcore -lshell32 -lole32 -luser32 -lgdi32 -ladvapi32 -ldwmapi -lcomctl32 -lcfgmgr32 -lwinhttp -lbcrypt || exit /b 1
 echo Built PhevyBattery.exe %APP_VERSION%

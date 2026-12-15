@@ -12,6 +12,7 @@
 #include "../src/simulate.h"
 #include "../src/source.h"
 #include "../src/text.h"
+#include "../src/update.h"
 
 static int g_failed = 0, g_passed = 0;
 
@@ -431,8 +432,39 @@ static void TestRangeText()
     SetLanguage(Lang::Tr);
 }
 
+static void TestUpdate()
+{
+    CHECK(update::CompareVersions("0.2.0", "0.1.0") > 0 && update::CompareVersions("v0.10.0", "0.9.3") > 0,
+          "newer versions compare greater");
+    CHECK(update::CompareVersions("v0.1.0", "0.1.0") == 0 && update::CompareVersions("0.1", "0.1.0") == 0,
+          "equal versions");
+    CHECK(update::CompareVersions("0.1.0", "0.1.1") < 0, "older compares less");
+
+    update::Release r = update::ParseRelease(
+        R"({"tag_name":"v0.2.0","html_url":"https://github.com/phevyy/phevy_battery/releases/tag/v0.2.0",)"
+        R"("draft":false,"prerelease":false,"assets":[{"name":"notes.txt","browser_download_url":"https://x/n"},)"
+        R"({"name":"PhevyBattery-Setup-0.2.0.exe","browser_download_url":"https://github.com/phevyy/phevy_battery/)"
+        R"(releases/download/v0.2.0/PhevyBattery-Setup-0.2.0.exe","digest":"sha256:)"
+        R"(eaede9d4067b3cb5c061172bced6715ee511cadb8ad54b1244fcaacf3f763be5"}]})");
+    CHECK(r.ok && r.version == "0.2.0" && r.assetName == "PhevyBattery-Setup-0.2.0.exe" && r.sha256.size() == 64,
+          "release parse: ok=%d version=%s asset=%s", r.ok, r.version.c_str(), r.assetName.c_str());
+    CHECK(!update::ParseRelease(R"({"tag_name":"v9.0.0","html_url":"u","draft":true})").ok, "drafts are ignored");
+    CHECK(!update::ParseRelease("not json").ok, "garbage is rejected");
+
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring f = std::wstring(tmp) + L"phevy_sha_test.txt";
+    FILE *fp = _wfopen(f.c_str(), L"wb");
+    fwrite("abc", 1, 3, fp);
+    fclose(fp);
+    std::string h = update::FileSha256(f);
+    CHECK(h == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256(abc) = %s", h.c_str());
+    DeleteFileW(f.c_str());
+}
+
 int main()
 {
+    TestUpdate();
     TestRangeText();
     TestHabitProjection();
     TestBacktest();

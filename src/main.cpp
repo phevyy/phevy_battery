@@ -24,6 +24,8 @@
 #include "source.h"
 #include "taskbar.h"
 #include "text.h"
+#include "update.h"
+#include "version.h"
 
 namespace {
 
@@ -35,6 +37,8 @@ constexpr UINT WM_SHOW_PANEL = WM_APP + 3; // from a second instance
 constexpr UINT WM_WIDGET_CLICK = WM_APP + 4; // taskbar widget: wParam 0 = left, 1 = right
 constexpr UINT WM_WIDGET_HOVER = WM_APP + 5; // taskbar widget: wParam = device index or -1
 constexpr UINT WM_SETTINGS_CHANGED = WM_APP + 6;
+constexpr UINT WM_UPDATE_CHECKED = WM_APP + 7;    // lParam: update::Release*, wParam: 1 = asked by the user
+constexpr UINT WM_UPDATE_DOWNLOADED = WM_APP + 8; // lParam: Download* (installer path or error)
 constexpr UINT kTrayId = 1;
 // kTimerPoll ticks every minute: it reads BatteryHub's snapshot when BatteryHub runs (~1 ms) and runs the
 // engine when the last engine run is 5 minutes old. kTimerSoon runs the engine once (after sign-in or
@@ -48,6 +52,8 @@ enum Cmd : UINT
 {
     kCmdShow = 100,
     kCmdSettings,
+    kCmdUpdate,      // install the available update
+    kCmdCheckUpdate, // look for one now
     kCmdOpenData,
     kCmdAbout,
     kCmdExit,
@@ -97,6 +103,13 @@ std::wstring DataDir()
 // ---- settings -------------------------------------------------------------------------------------------
 
 settings::Values g_settings; // cached; reloaded when the settings window changes something
+update::Release g_update;  // the latest release seen on GitHub
+bool g_updateBusy = false; // a check or a download is running
+bool g_updateTest = false; // --update-test: act as version 0.0.0, verify the download, do not install
+bool g_updateBadHash = false; // --update-test-badhash: expect a wrong checksum (the download must be refused)
+
+std::string CurrentVersion() { return g_updateTest ? "0.0.0" : APP_VERSION_STR; }
+bool UpdateAvailable() { return g_update.ok && update::CompareVersions(g_update.version, CurrentVersion()) > 0; }
 
 // ---- efficiency -----------------------------------------------------------------------------------------
 
@@ -199,9 +212,12 @@ void TrayUpdate(const std::wstring &tip, int percent, bool charging)
     g_trayIcon = icon;
 }
 
-void Notify(const std::wstring &title, const std::wstring &text)
+bool g_balloonIsUpdate = false; // the last balloon offers an update (a click starts it)
+
+void Notify(const std::wstring &title, const std::wstring &text, bool isUpdate = false)
 {
     if (!g_settings.notify) return;
+    g_balloonIsUpdate = isUpdate;
     NOTIFYICONDATAW nid{sizeof nid};
     nid.hWnd = g_host;
     nid.uID = kTrayId;
@@ -298,6 +314,8 @@ void RebuildModel(bool alerts)
                          (g_lastKind == source::Kind::HubSnapshot ? tx(L" · BatteryHub açık", L" · BatteryHub is running")
                                                                   : std::wstring());
     else g_model.status = tx(L"İlk okuma yapılıyor…", L"Reading devices…");
+    if (UpdateAvailable())
+        g_model.status = tx(L"Güncelleme var: ", L"Update available: ") + Widen(g_update.version) + L" · " + g_model.status;
 
     // Tray: the lowest connected device, and a tooltip with every connected one.
     int lowest = -1;
@@ -444,10 +462,128 @@ void OnPollDone(WPARAM flags, source::Result *r)
     RebuildModel(true);
 }
 
-// Every minute: the engine when its last run is old enough, otherwise the cheap snapshot.
+// ---- updates --------------------------------------------------------------------------------------------
+
+struct Download
+{
+    std::wstring path, error;
+};
+
+DWORD WINAPI CheckThread(LPVOID manual)
+{
+    auto *r = new update::Release(update::CheckLatest());
+    if (!PostMessageW(g_host, WM_UPDATE_CHECKED, manual ? 1 : 0, (LPARAM)r)) delete r;
+    return 0;
+}
+
+DWORD WINAPI DownloadThread(LPVOID release)
+{
+    auto *rel = (update::Release *)release;
+    auto *d = new Download;
+    d->path = update::DownloadInstaller(*rel, d->error);
+    delete rel;
+    if (!PostMessageW(g_host, WM_UPDATE_DOWNLOADED, 0, (LPARAM)d)) delete d;
+    return 0;
+}
+
+int64_t RegQword(const wchar_t *name)
+{
+    ULONGLONG v = 0;
+    DWORD size = sizeof v;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\PhevyBattery", name, RRF_RT_REG_QWORD, nullptr, &v, &size);
+    return (int64_t)v;
+}
+
+void SetRegQword(const wchar_t *name, int64_t v)
+{
+    ULONGLONG q = (ULONGLONG)v;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\PhevyBattery", name, REG_QWORD, &q, sizeof q);
+}
+
+void CheckForUpdate(bool manual)
+{
+    if (g_demo || g_updateBusy) return;
+    g_updateBusy = true;
+    if (!manual) SetRegQword(L"LastUpdateCheck", Now());
+    HANDLE th = CreateThread(nullptr, 64 * 1024, CheckThread, manual ? (LPVOID)1 : nullptr,
+                             STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (th) CloseHandle(th);
+    else g_updateBusy = false;
+}
+
+void OnUpdateChecked(bool manual, update::Release *r)
+{
+    g_updateBusy = false;
+    if (r->ok) g_update = *r;
+    Log("update: latest %s (this %s), installer %s, sha256 %s", r->version.c_str(), CurrentVersion().c_str(),
+        r->assetName.c_str(), r->sha256.empty() ? "missing" : "present");
+    if (UpdateAvailable())
+    {
+        // Tell once per version, unless the user asked.
+        wchar_t told[64] = L"";
+        DWORD size = sizeof told;
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\PhevyBattery", L"NotifiedVersion", RRF_RT_REG_SZ, nullptr, told, &size);
+        std::wstring v = Widen(g_update.version);
+        if (manual || v != told)
+        {
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\PhevyBattery", L"NotifiedVersion", REG_SZ, v.c_str(),
+                            (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+            Notify(tx(L"Phevy Battery ", L"Phevy Battery ") + v + tx(L" hazır", L" is available"),
+                   tx(L"Güncellemek için buraya tıkla.", L"Click here to update."), true);
+        }
+    }
+    else if (manual)
+    {
+        if (r->ok)
+            Notify(tx(L"Phevy Battery güncel", L"Phevy Battery is up to date"),
+                   tx(L"Kullandığın sürüm: ", L"You have version ") + Widen(CurrentVersion()));
+        else Notify(tx(L"Güncellemeler denetlenemedi", L"Could not check for updates"), r->error);
+    }
+    delete r;
+    RebuildModel(false);
+}
+
+void StartUpdate()
+{
+    if (!UpdateAvailable() || g_updateBusy) return;
+    // A copy the installer did not put in place (zip, build folder) cannot update itself: show the release.
+    if (!update::IsInstalledCopy() && !g_updateTest)
+    {
+        ShellExecuteW(nullptr, L"open", Widen(g_update.pageUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
+    g_updateBusy = true;
+    Notify(tx(L"Güncelleme indiriliyor", L"Downloading the update"), Widen(g_update.assetName));
+    auto *job = new update::Release(g_update);
+    if (g_updateBadHash) job->sha256 = std::string(64, '0');
+    HANDLE th = CreateThread(nullptr, 64 * 1024, DownloadThread, job,
+                             STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (th) CloseHandle(th);
+    else g_updateBusy = false;
+}
+
+void OnUpdateDownloaded(Download *d)
+{
+    g_updateBusy = false;
+    if (d->path.empty())
+    {
+        Log("update: refused: %s", Narrow(d->error).c_str());
+        Notify(tx(L"Güncelleme yapılamadı", L"Update failed"), d->error);
+    }
+    else if (g_updateTest)
+        Log("update: verified %s; --update-test: not running the installer", Narrow(d->path).c_str());
+    else if (!update::RunInstaller(d->path, settings::Load().autostart, Language() == Lang::En))
+        Notify(tx(L"Güncelleme yapılamadı", L"Update failed"), tx(L"Kurulum başlatılamadı", L"Could not start the installer"));
+    // On success the installer closes this app (cleanly) and starts the new version.
+    delete d;
+}
+
+// Every minute: the engine when its last run is old enough, otherwise the cheap snapshot; once a day, a
+// look for updates.
 void OnTick()
 {
     StartPoll(Now() - g_lastEngine >= g_settings.pollMinutes * 60 - 5);
+    if (g_settings.autoUpdate && Now() - RegQword(L"LastUpdateCheck") >= 86400) CheckForUpdate(false);
 }
 
 // ---- demo -----------------------------------------------------------------------------------------------
@@ -580,12 +716,18 @@ void ShowMenu()
     auto item = [&](UINT id, const wchar_t *text, bool checked = false) {
         AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0), id, text);
     };
+    if (UpdateAvailable())
+    {
+        item(kCmdUpdate, (tx(L"Güncelle: sürüm ", L"Update to version ") + Widen(g_update.version)).c_str());
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    }
     item(kCmdShow, tx(L"Paneli aç", L"Open panel").c_str());
     item(panel::kCmdRefresh, tx(L"Şimdi yenile", L"Refresh now").c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     item(kCmdSettings, tx(L"Ayarlar\u2026", L"Settings\u2026").c_str());
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     item(kCmdOpenData, tx(L"Veri klasörünü aç", L"Open data folder").c_str());
+    item(kCmdCheckUpdate, tx(L"Güncellemeleri denetle", L"Check for updates").c_str());
     item(kCmdAbout, tx(L"Hakkında ve lisanslar", L"About and licenses").c_str());
     item(kCmdExit, tx(L"Çıkış", L"Exit").c_str());
     SetMenuDefaultItem(m, kCmdShow, FALSE);
@@ -621,6 +763,8 @@ void OnCommand(UINT id)
         ShellExecuteW(nullptr, L"open", notice.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
+    case kCmdUpdate: StartUpdate(); break;
+    case kCmdCheckUpdate: CheckForUpdate(true); break;
     case kCmdExit: DestroyWindow(g_host); break;
     }
 }
@@ -641,10 +785,15 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
         case NIN_SELECT:
         case NIN_KEYSELECT: TogglePanel(TrayIconRect()); break;
+        case NIN_BALLOONUSERCLICK:
+            if (g_balloonIsUpdate) StartUpdate();
+            break;
         case WM_CONTEXTMENU: ShowMenu(); break;
         }
         return 0;
     case WM_SHOW_PANEL: OnCommand(kCmdShow); return 0;
+    case WM_UPDATE_CHECKED: OnUpdateChecked(wp != 0, (update::Release *)lp); return 0;
+    case WM_UPDATE_DOWNLOADED: OnUpdateDownloaded((Download *)lp); return 0;
     case WM_SETTINGS_CHANGED:
         ApplySettings();
         taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
@@ -754,6 +903,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     int argc = 0;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     g_demo = HasArg(argc, argv, L"--demo");
+    g_updateTest = HasArg(argc, argv, L"--update-test");
+    g_updateBadHash = HasArg(argc, argv, L"--update-test-badhash");
+    if (g_updateBadHash) g_updateTest = true;
     bool showNow = HasArg(argc, argv, L"--show");
     bool atStartup = HasArg(argc, argv, L"--startup");
     if (HasArg(argc, argv, L"--log")) LogOpen((DataDir() + L"\\debug.log").c_str());

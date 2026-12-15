@@ -75,6 +75,7 @@ Values Load()
     v.pollMinutes = std::clamp((int)GetDw(L"PollMinutes", 5), 2, 15);
     v.widgetStyle = std::clamp((int)GetDw(L"WidgetStyle", 0), 0, 3);
     v.connBadge = GetDw(L"ConnBadge", 1) != 0;
+    v.autoUpdate = GetDw(L"AutoUpdate", 1) != 0;
     return v;
 }
 
@@ -91,6 +92,7 @@ void Save(const Values &v)
     SetDw(L"PollMinutes", v.pollMinutes);
     SetDw(L"WidgetStyle", v.widgetStyle);
     SetDw(L"ConnBadge", v.connBadge);
+    SetDw(L"AutoUpdate", v.autoUpdate);
 }
 
 bool HiddenOnTaskbar(const std::string &key)
@@ -128,6 +130,7 @@ enum Act
     kActPercent,    // arg 0 = "%50", 1 = "50%"
     kActStyle,      // arg = widget::Style
     kActBadge,
+    kActAutoUpdate,
     kActLowPercent, // arg -1 / +1
     kActLowMinutes, // arg -1 / +1
     kActLimit80,
@@ -386,8 +389,14 @@ void Paint(HWND hwnd, HDC hdc)
                 RowText(*c, ry, tx(L"Bildirimler", L"Notifications"),
                         tx(L"Düşük pil, doldu ve pil koruma uyarıları", L"Low battery, fully charged and battery care"), S(60));
                 Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.notify, kActNotify);
+                Separator(*c, ry + S(kRowH));
+                ry += S(kRowH);
+                RowText(*c, ry, tx(L"Güncellemeleri denetle", L"Check for updates"),
+                        tx(L"Günde bir kez GitHub'a sorar; kişisel bilgi gönderilmez",
+                           L"Asks GitHub once a day; nothing personal is sent"), S(60));
+                Toggle(*c, c->x + c->w, ry + S(kRowH / 2), v.autoUpdate, kActAutoUpdate);
             }
-            return S(3 * kRowH);
+            return S(4 * kRowH);
         });
 
         const float devRowH = 54;
@@ -524,6 +533,7 @@ void Activate(const Hot &h)
     case kActPercent: v.percentFirst = h.arg == 0; break;
     case kActStyle: v.widgetStyle = std::clamp(h.arg, 0, 3); break;
     case kActBadge: v.connBadge = !v.connBadge; break;
+    case kActAutoUpdate: v.autoUpdate = !v.autoUpdate; break;
     case kActLowPercent: v.lowPercent = std::clamp(v.lowPercent + 5 * h.arg, 5, 50); break;
     case kActLowMinutes:
     {
