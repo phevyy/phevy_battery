@@ -1,0 +1,24 @@
+Phevy Battery
+=============
+
+Battery levels, remaining-time predictions and battery health for wireless mice and headsets
+(2.4 GHz dongle and Bluetooth), from the Windows system tray.
+
+Battery engine
+--------------
+Device readings come from BatteryHub by krisgfx (https://github.com/krisgfx9/Wireless-Device-Battery-Monitor),
+which is shipped UNMODIFIED in the engine\ folder and runs as a separate program. BatteryHub is free
+software under the GNU General Public License v3.0 or later: you may use, share and change it under
+that license. Its license text is in engine\LICENSE.txt, and where to get its source code is in
+engine\ENGINE_SOURCE.txt. BatteryHub includes HeadsetControl; see engine\THIRD_PARTY_NOTICES.txt.
+
+Phevy Battery talks to BatteryHub only through its documented command-line output (--json) and its
+status file; it contains no BatteryHub code.
+
+Bluetooth headsets are read by Phevy Battery's own code (src/bluetooth.cpp) from Windows' device
+properties, without the engine.
+
+Phevy Battery
+-------------
+Copyright (c) 2026 Phevy. All rights reserved.
+(Choose a license for Phevy Battery's own code before publishing it.)
