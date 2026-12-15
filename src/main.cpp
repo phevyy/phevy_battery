@@ -1,0 +1,817 @@
+// Phevy Battery: battery levels, remaining-time predictions and battery health for wireless mice and
+// headsets (2.4 GHz dongle and Bluetooth), from the system tray.
+//
+// Built to stay out of the way: no polling loop of its own, one engine run every 5 minutes at idle
+// priority (or none at all while BatteryHub is running), Windows "efficiency mode" (EcoQoS) for this
+// process, and no work at all while the PC sleeps.
+#include <windows.h>
+#include <shellapi.h>
+#include <dbt.h>
+
+#include <algorithm>
+#include <ctime>
+#include <map>
+#include <memory>
+
+#include "analytics.h"
+#include "bluetooth.h"
+#include "history.h"
+#include "log.h"
+#include "hovercard.h"
+#include "panel.h"
+#include "settings.h"
+#include "simulate.h"
+#include "source.h"
+#include "taskbar.h"
+#include "text.h"
+
+namespace {
+
+const wchar_t kHostClass[] = L"PhevyBatteryHost";
+
+constexpr UINT WM_TRAY = WM_APP + 1;
+constexpr UINT WM_POLL_DONE = WM_APP + 2;
+constexpr UINT WM_SHOW_PANEL = WM_APP + 3; // from a second instance
+constexpr UINT WM_WIDGET_CLICK = WM_APP + 4; // taskbar widget: wParam 0 = left, 1 = right
+constexpr UINT WM_WIDGET_HOVER = WM_APP + 5; // taskbar widget: wParam = device index or -1
+constexpr UINT WM_SETTINGS_CHANGED = WM_APP + 6;
+constexpr UINT kTrayId = 1;
+// kTimerPoll ticks every minute: it reads BatteryHub's snapshot when BatteryHub runs (~1 ms) and runs the
+// engine when the last engine run is 5 minutes old. kTimerSoon runs the engine once (after sign-in or
+// wake-up); kTimerDevice runs it a few seconds after devices come or go (debounced).
+constexpr UINT_PTR kTimerPoll = 1, kTimerSoon = 2, kTimerDevice = 3;
+constexpr UINT kTickMs = 60 * 1000;
+constexpr UINT kDeviceSettleMs = 4 * 1000; // Windows needs a moment to get a headset's battery level
+constexpr unsigned kEngineTimeoutMs = 45 * 1000;
+
+enum Cmd : UINT
+{
+    kCmdShow = 100,
+    kCmdSettings,
+    kCmdOpenData,
+    kCmdAbout,
+    kCmdExit,
+};
+
+HINSTANCE g_inst;
+HWND g_host, g_panel;
+UINT g_taskbarCreated;
+std::unique_ptr<history::Store> g_store;
+panel::Model g_model;
+bool g_demo = false;
+int64_t g_lastEngine = 0;     // last successful engine run
+bool g_startupDelay = false;  // waiting for the first read after sign-in
+HDEVNOTIFY g_devNotify = nullptr;
+bool g_polling = false;
+int64_t g_lastPoll = 0;
+source::Kind g_lastKind = source::Kind::None;
+std::wstring g_lastError;
+HICON g_trayIcon = nullptr;
+std::vector<std::string> g_widgetKeys; // device key of each taskbar widget item
+
+struct AlertState
+{
+    bool low = false, full = false, limit = false;
+};
+std::map<std::string, AlertState> g_alerts;
+
+int64_t Now() { return (int64_t)time(nullptr); }
+
+std::wstring ExeDir()
+{
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    std::wstring p(buf, n);
+    return p.substr(0, p.find_last_of(L'\\'));
+}
+
+std::wstring DataDir()
+{
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+    std::wstring base = n && n < MAX_PATH ? std::wstring(buf) : ExeDir();
+    CreateDirectoryW((base + L"\\PhevyBattery").c_str(), nullptr);
+    return base + L"\\PhevyBattery";
+}
+
+// ---- settings -------------------------------------------------------------------------------------------
+
+settings::Values g_settings; // cached; reloaded when the settings window changes something
+
+// ---- efficiency -----------------------------------------------------------------------------------------
+
+// Windows 11 "efficiency mode" / EcoQoS: the scheduler runs this process on efficient cores at low clock.
+// Ignored on systems that do not support it.
+void EnableEcoQoS()
+{
+    struct PowerThrottlingState
+    {
+        ULONG Version, ControlMask, StateMask;
+    } st{1, 0x1 /* EXECUTION_SPEED */, 0x1};
+    typedef BOOL(WINAPI * SetInfoFn)(HANDLE, int, LPVOID, DWORD);
+    auto fn = (SetInfoFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    if (fn) fn(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &st, sizeof st);
+}
+
+// ---- tray icon ------------------------------------------------------------------------------------------
+
+// A battery drawn in pixels: outline, nub and a fill in the level's color. Alpha is set per pixel so it
+// looks right on light and dark taskbars.
+HICON MakeBatteryIcon(int percent, bool charging)
+{
+    int s = GetSystemMetrics(SM_CXSMICON);
+    BITMAPV5HEADER bh{};
+    bh.bV5Size = sizeof bh;
+    bh.bV5Width = s;
+    bh.bV5Height = -s;
+    bh.bV5Planes = 1;
+    bh.bV5BitCount = 32;
+    bh.bV5Compression = BI_BITFIELDS;
+    bh.bV5RedMask = 0x00FF0000;
+    bh.bV5GreenMask = 0x0000FF00;
+    bh.bV5BlueMask = 0x000000FF;
+    bh.bV5AlphaMask = 0xFF000000;
+    void *bits = nullptr;
+    HDC dc = GetDC(nullptr);
+    HBITMAP color = CreateDIBSection(dc, (BITMAPINFO *)&bh, DIB_RGB_COLORS, &bits, nullptr, 0);
+    ReleaseDC(nullptr, dc);
+    if (!color) return nullptr;
+    auto *px = (uint32_t *)bits;
+    std::fill(px, px + s * s, 0u);
+
+    DWORD light = 0, size = sizeof light;
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    uint32_t outline = light ? 0xFF1E1E1E : 0xFFF0F0F0;
+    uint32_t fill = charging ? 0xFF4CA6FF : percent < 0 ? 0xFF909090 : percent <= 20 ? 0xFFF25F5C
+                                                                  : percent <= 40 ? 0xFFF5B83D : 0xFF3DD68C;
+    auto put = [&](int x, int y, uint32_t c) {
+        if (x >= 0 && y >= 0 && x < s && y < s) px[y * s + x] = c;
+    };
+    int t = std::max(1, s / 16);         // stroke
+    int bx0 = s / 16, bx1 = s - s / 8 - t; // body x range (nub on the right)
+    int by0 = s * 4 / 16, by1 = s - s * 4 / 16 - 1;
+    for (int y = by0; y <= by1; ++y)
+        for (int x = bx0; x <= bx1; ++x)
+            if (y < by0 + t || y > by1 - t || x < bx0 + t || x > bx1 - t) put(x, y, outline);
+    for (int y = s * 7 / 16; y <= s - s * 7 / 16 - 1; ++y)
+        for (int x = bx1 + 1; x <= bx1 + std::max(2, s / 10); ++x) put(x, y, outline);
+    int ix0 = bx0 + t + 1, ix1 = bx1 - t - 1, iy0 = by0 + t + 1, iy1 = by1 - t - 1;
+    int level = percent < 0 ? 100 : std::max(percent, 8);
+    int fx1 = ix0 + (ix1 - ix0 + 1) * level / 100 - 1;
+    for (int y = iy0; y <= iy1; ++y)
+        for (int x = ix0; x <= fx1; ++x) put(x, y, fill);
+
+    HBITMAP mask = CreateBitmap(s, s, 1, 1, nullptr);
+    ICONINFO ii{TRUE, 0, 0, mask, color};
+    HICON icon = CreateIconIndirect(&ii);
+    DeleteObject(mask);
+    DeleteObject(color);
+    return icon;
+}
+
+void TrayAdd()
+{
+    NOTIFYICONDATAW nid{sizeof nid};
+    nid.hWnd = g_host;
+    nid.uID = kTrayId;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.uCallbackMessage = WM_TRAY;
+    nid.hIcon = g_trayIcon ? g_trayIcon : MakeBatteryIcon(-1, false);
+    if (!g_trayIcon) g_trayIcon = nid.hIcon;
+    lstrcpynW(nid.szTip, L"Phevy Battery", ARRAYSIZE(nid.szTip));
+    Shell_NotifyIconW(NIM_ADD, &nid);
+    nid.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &nid);
+}
+
+void TrayUpdate(const std::wstring &tip, int percent, bool charging)
+{
+    HICON icon = MakeBatteryIcon(percent, charging);
+    NOTIFYICONDATAW nid{sizeof nid};
+    nid.hWnd = g_host;
+    nid.uID = kTrayId;
+    nid.uFlags = NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.hIcon = icon;
+    lstrcpynW(nid.szTip, tip.c_str(), ARRAYSIZE(nid.szTip));
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    if (g_trayIcon) DestroyIcon(g_trayIcon);
+    g_trayIcon = icon;
+}
+
+void Notify(const std::wstring &title, const std::wstring &text)
+{
+    if (!g_settings.notify) return;
+    NOTIFYICONDATAW nid{sizeof nid};
+    nid.hWnd = g_host;
+    nid.uID = kTrayId;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    lstrcpynW(nid.szInfoTitle, title.c_str(), ARRAYSIZE(nid.szInfoTitle));
+    lstrcpynW(nid.szInfo, text.c_str(), ARRAYSIZE(nid.szInfo));
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+// ---- model ----------------------------------------------------------------------------------------------
+
+std::wstring ShortName(const std::string &name)
+{
+    std::wstring w = Widen(name);
+    return w.size() > 22 ? w.substr(0, 21) + L"…" : w;
+}
+
+void CheckAlerts(const panel::Row &r)
+{
+    const auto &in = r.insight;
+    AlertState &a = g_alerts[r.info.key];
+    std::wstring name = Widen(r.info.name);
+    if (!r.info.connected || in.percent < 0) return;
+    if (in.charging)
+    {
+        a.low = false;
+        if (in.percent >= 100 && !a.full)
+        {
+            a.full = true;
+            Notify(name + L" doldu", L"Pil sağlığı için şarjdan çıkarabilirsin.");
+        }
+        if (g_settings.limit80 && in.percent >= 80 && in.percent < 100 && !a.limit)
+        {
+            a.limit = true;
+            Notify(name + L" " + FormatPercent(in.percent),
+                   L"Pil koruma: %80 civarında şarjı kesmek pilin ömrünü uzatır.");
+        }
+        return;
+    }
+    a.full = a.limit = false;
+    bool lowLevel = in.percent <= g_settings.lowPercent;
+    bool lowTime = in.remainingHours > 0 && in.remainingHours <= g_settings.lowMinutes / 60.0;
+    if ((lowLevel || lowTime) && !a.low)
+    {
+        a.low = true;
+        std::wstring text = FormatPercent(in.percent);
+        if (in.remainingHours > 0) text += L" · tahminen ≈ " + FormatHours(in.remainingHours) + L" kullanım kaldı";
+        Notify(name + L" pili azalıyor", text + L". Şarja takmayı unutma.");
+    }
+}
+
+std::vector<settings::Device> SettingsDevices();
+
+void RebuildModel(bool alerts)
+{
+    int64_t now = g_demo ? g_model.now : Now();
+    g_model.now = now;
+    g_model.rows.clear();
+    for (auto &kv : g_store->Devices())
+    {
+        const history::Device &d = kv.second;
+        if (now - d.lastSeen > 30 * 86400LL) continue; // forgotten devices
+        panel::Row r;
+        r.info = d.info;
+        r.lastSeen = d.lastSeen;
+        r.insight = analytics::Analyze(d.samples, now);
+        if (r.insight.percent < 0) r.insight.percent = d.info.percent;
+        for (auto it = d.samples.rbegin(); it != d.samples.rend(); ++it)
+        {
+            if (it->t < now - 49 * 3600) break;
+            r.spark.push_back(*it);
+        }
+        std::reverse(r.spark.begin(), r.spark.end());
+        g_model.rows.push_back(std::move(r));
+    }
+    std::stable_sort(g_model.rows.begin(), g_model.rows.end(), [](const panel::Row &a, const panel::Row &b) {
+        if (a.info.connected != b.info.connected) return a.info.connected;
+        if (a.info.connected) return a.info.name < b.info.name;
+        return a.lastSeen > b.lastSeen;
+    });
+
+    // Header status
+    if (g_demo) g_model.status = L"Demo verisi · gerçek cihazlar okunmuyor";
+    else if (!g_lastError.empty()) g_model.status = g_lastError;
+    else if (g_lastPoll)
+        g_model.status = L"Güncellendi: " + FormatAgo(now - g_lastPoll) +
+                         (g_lastKind == source::Kind::HubSnapshot ? L" · BatteryHub açık" : L"");
+    else g_model.status = L"İlk okuma yapılıyor…";
+
+    // Tray: the lowest connected device, and a tooltip with every connected one.
+    int lowest = -1;
+    bool lowestCharging = false;
+    std::wstring tip = L"Phevy Battery";
+    std::vector<taskbar::Item> widget;
+    g_widgetKeys.clear();
+    for (const auto &r : g_model.rows)
+    {
+        if (!r.info.connected || r.insight.percent < 0) continue;
+        if (widget.size() < 4 && !settings::HiddenOnTaskbar(r.info.key)) // tidy taskbar; the panel lists all
+        {
+            widget.push_back({r.info.kind, r.insight.percent, r.insight.charging, r.info.asleep});
+            g_widgetKeys.push_back(r.info.key);
+        }
+        if (lowest < 0 || r.insight.percent < lowest)
+        {
+            lowest = r.insight.percent;
+            lowestCharging = r.insight.charging;
+        }
+        std::wstring line = L"\n" + ShortName(r.info.name) + L": " + FormatPercent(r.insight.percent);
+        if (r.insight.charging) line += L" ⚡";
+        else if (r.insight.remainingHours > 0) line += L" (≈" + FormatHours(r.insight.remainingHours) + L")";
+        if (tip.size() + line.size() < 127) tip += line;
+        if (alerts) CheckAlerts(r);
+    }
+    TrayUpdate(tip, lowest, lowestCharging);
+    taskbar::SetItems(widget);
+    settings::UpdateDevices(SettingsDevices(), now);
+    for (const auto &r : g_model.rows)
+        if (r.info.key == hovercard::Key()) hovercard::Update(r, now);
+    panel::Refresh(g_panel);
+}
+
+// Devices for the settings window: those the panel would list.
+std::vector<settings::Device> SettingsDevices()
+{
+    std::vector<settings::Device> out;
+    for (const auto &r : g_model.rows)
+        out.push_back({r.info.key, r.info.name, r.info.kind, r.info.via, r.info.connected, r.lastSeen});
+    return out;
+}
+
+void ApplySettings()
+{
+    g_settings = settings::Load();
+    SetPercentSignFirst(g_settings.percentFirst);
+}
+
+// ---- polling --------------------------------------------------------------------------------------------
+
+// WM_POLL_DONE wParam flags.
+constexpr WPARAM kPollComplete = 1; // lists every device (disconnections may be recorded)
+constexpr WPARAM kPollFinal = 2;    // the last result of this poll
+
+// Our own Bluetooth readings replace the engine's / snapshot's for the same device.
+void MergeBluetooth(std::vector<DeviceReading> &into, const std::vector<DeviceReading> &bt)
+{
+    for (const DeviceReading &b : bt)
+    {
+        bool replaced = false;
+        for (DeviceReading &d : into)
+            if (d.key == b.key)
+            {
+                d = b;
+                replaced = true;
+            }
+        if (!replaced) into.push_back(b);
+    }
+}
+
+DWORD WINAPI PollThread(LPVOID engine)
+{
+    // 1. Our Bluetooth reader (milliseconds), plus BatteryHub's snapshot when it runs: shown right away.
+    std::vector<DeviceReading> bt = bluetooth::Read();
+    auto *quick = new source::Result(engine ? source::Result() : source::ReadSnapshot());
+    MergeBluetooth(quick->devices, bt);
+    if (!bt.empty()) quick->ok = true;
+    if (quick->kind == source::Kind::None) quick->kind = source::Kind::Bluetooth;
+    WPARAM quickFlags = engine ? 0 : kPollFinal;
+    if (!PostMessageW(g_host, WM_POLL_DONE, quickFlags, (LPARAM)quick)) delete quick;
+    if (!engine) return 0;
+
+    // 2. The engine for everything else (dongles...), seconds later.
+    auto *full = new source::Result(source::RunEngine(ExeDir() + L"\\engine\\BatteryHub.exe", kEngineTimeoutMs));
+    if (LogEnabled())
+    {
+        std::string keys;
+        for (const DeviceReading &d : full->devices)
+            keys += " " + d.key + (d.connected ? "" : "(off)") + (d.asleep ? "(asleep)" : "");
+        Log("engine: ok=%d error='%s' devices:%s", (int)full->ok, Narrow(full->error).c_str(), keys.c_str());
+    }
+    if (full->ok) MergeBluetooth(full->devices, bt);
+    if (!PostMessageW(g_host, WM_POLL_DONE, kPollComplete | kPollFinal, (LPARAM)full)) delete full;
+    return 0;
+}
+
+// engine = true: full read by the engine (every device); false: BatteryHub's snapshot if it is running.
+void StartPoll(bool engine)
+{
+    if (g_demo || g_polling) return;
+    Log("poll: start %s", engine ? "engine" : "snapshot");
+    g_polling = true;
+    if (engine)
+    {
+        g_model.busy = true;
+        panel::Refresh(g_panel);
+    }
+    HANDLE th = CreateThread(nullptr, 64 * 1024, PollThread, engine ? (LPVOID)1 : nullptr,
+                             STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    if (th) CloseHandle(th);
+    else g_polling = g_model.busy = false;
+}
+
+void OnPollDone(WPARAM flags, source::Result *r)
+{
+    bool complete = flags & kPollComplete;
+    if (flags & kPollFinal)
+    {
+        g_polling = false;
+        g_model.busy = false;
+    }
+    int64_t now = Now();
+    Log("poll: result %s ok=%d devices=%d", complete ? "complete" : "quick", (int)r->ok, (int)r->devices.size());
+    if (r->ok)
+    {
+        // A doubtful reading (awake device suddenly asleep or gone) is checked again in 30 seconds.
+        if (g_store->Record(r->devices, now, complete)) SetTimer(g_host, kTimerDevice, 30 * 1000, nullptr);
+        g_lastPoll = now;
+        g_lastKind = r->kind;
+        if (complete)
+        {
+            g_lastEngine = now;
+            g_lastError.clear();
+        }
+    }
+    else if (complete || (flags & kPollFinal && !r->error.empty())) g_lastError = r->error;
+    delete r;
+    RebuildModel(true);
+}
+
+// Every minute: the engine when its last run is old enough, otherwise the cheap snapshot.
+void OnTick()
+{
+    StartPoll(Now() - g_lastEngine >= g_settings.pollMinutes * 60 - 5);
+}
+
+// ---- demo -----------------------------------------------------------------------------------------------
+
+void LoadDemo()
+{
+    sim::Config mouse;
+    mouse.days = 75;
+    mouse.hoursPerCharge = 46;
+    mouse.hoursPerChargeEnd = 40;
+    mouse.onHoursPerDay = 9;
+    mouse.onFromHour = 6;
+    mouse.chargeAt = 12;
+    sim::Output m = sim::Run(mouse);
+    int64_t now = m.end - 13 * 3600 + 1800; // late afternoon of the last day
+    while (!m.samples.empty() && m.samples.back().t > now) m.samples.pop_back();
+    // make sure the mouse is discharging at a mid level at "now"
+    g_model.now = now;
+    DeviceReading mi{"demo:mouse", "Phevy Demo Mouse", "mouse", "2.4 GHz alıcı"};
+    mi.percent = m.samples.empty() ? -1 : m.samples.back().percent;
+    g_store->Inject(mi, m.samples);
+
+    sim::Config head;
+    head.start = mouse.start;
+    head.days = 75;
+    head.hoursPerCharge = 30;
+    head.hoursPerChargeEnd = 30;
+    head.onHoursPerDay = 9;
+    head.onFromHour = 6;
+    head.step = 10;
+    head.chargeAt = 22;
+    head.chargePerHour = 45;
+    sim::Output h = sim::Run(head);
+    std::vector<Sample> hs;
+    for (const Sample &s : h.samples)
+        if (s.t <= now) hs.push_back(s);
+    // Plugged in 40 minutes ago at 30%.
+    int64_t plug = now - 40 * 60;
+    while (!hs.empty() && hs.back().t >= plug) hs.pop_back();
+    int lvl = 30;
+    for (int64_t t = plug; t <= now; t += 300)
+    {
+        Sample s{t, std::min(100, lvl + (int)((t - plug) / 3600.0 * 45) / 10 * 10), true, true, false};
+        if (hs.empty() || history::ShouldAppend(hs.back(), s)) hs.push_back(s);
+    }
+    DeviceReading hi{"demo:headset", "Demo Kulaklık", "headset", "Bluetooth"};
+    hi.percent = hs.back().percent;
+    hi.charging = true;
+    g_store->Inject(hi, hs);
+
+    // Devices that are discharging at a given level right now: simulate a history, cut it the first time
+    // the level reaches `target` during the last week, and move it so that moment is "now".
+    auto discharging = [&](sim::Config c, int target, const DeviceReading &info) {
+        c.start = mouse.start;
+        sim::Output o = sim::Run(c);
+        size_t cut = 0;
+        for (size_t i = 0; i < o.samples.size(); ++i)
+            if (!o.samples[i].charging && o.samples[i].percent <= target && o.samples[i].t >= o.end - 7 * 86400)
+            {
+                cut = i;
+                break;
+            }
+        std::vector<Sample> s(o.samples.begin(), o.samples.begin() + cut + 1);
+        int64_t shift = (now - 120) - s.back().t;
+        for (Sample &x : s) x.t += shift;
+        DeviceReading d = info;
+        d.percent = s.back().percent;
+        g_store->Inject(d, s);
+    };
+
+    // Low battery (red): a keyboard at ~12%.
+    sim::Config kb;
+    kb.days = 60;
+    kb.hoursPerCharge = 60;
+    kb.hoursPerChargeEnd = 52;
+    kb.onHoursPerDay = 9;
+    kb.onFromHour = 6;
+    kb.chargeAt = 6;
+    discharging(kb, 12, {"demo:keyboard", "Demo Klavye", "keyboard", "Bluetooth"});
+
+    // Getting low (amber): earbuds at ~34%.
+    sim::Config eb;
+    eb.days = 40;
+    eb.hoursPerCharge = 7;
+    eb.hoursPerChargeEnd = 6;
+    eb.onHoursPerDay = 4;
+    eb.onFromHour = 8;
+    eb.chargeAt = 10;
+    eb.chargePerHour = 80;
+    discharging(eb, 34, {"demo:earbuds", "Demo Kulak İçi", "headset", "Bluetooth"});
+
+    // Not connected: a controller seen 5 hours ago.
+    std::vector<Sample> gs;
+    for (int i = 0; i < 40; ++i) gs.push_back({now - 30 * 3600 + i * 600, 84 - i / 8, false, true, false});
+    gs.push_back({now - 5 * 3600, 80, false, false, false});
+    DeviceReading gi{"demo:gamepad", "Demo Oyun Kolu", "controller", "Bluetooth"};
+    gi.percent = 80;
+    gi.connected = false;
+    g_store->Inject(gi, gs);
+    g_store->Devices()["demo:gamepad"].lastSeen = now - 5 * 3600;
+    g_store->Devices()["demo:gamepad"].info.connected = false;
+}
+
+// ---- window ---------------------------------------------------------------------------------------------
+
+RECT TrayIconRect()
+{
+    NOTIFYICONIDENTIFIER id{sizeof id};
+    id.hWnd = g_host;
+    id.uID = kTrayId;
+    RECT r{};
+    if (FAILED(Shell_NotifyIconGetRect(&id, &r))) SetRectEmpty(&r);
+    return r;
+}
+
+void TogglePanel(const RECT &anchor)
+{
+    hovercard::Hide();
+    if (panel::Visible(g_panel)) panel::Hide(g_panel);
+    else if (GetTickCount64() - panel::LastAutoHideTick() > 300) // the click that just closed it
+    {
+        RebuildModel(false); // fresh "x min ago"
+        panel::Show(g_panel, anchor);
+    }
+}
+
+void ShowMenu()
+{
+    HMENU m = CreatePopupMenu();
+    auto item = [&](UINT id, const wchar_t *text, bool checked = false) {
+        AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0), id, text);
+    };
+    item(kCmdShow, L"Paneli aç");
+    item(panel::kCmdRefresh, L"Şimdi yenile");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    item(kCmdSettings, L"Ayarlar\u2026");
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    item(kCmdOpenData, L"Veri klasörünü aç");
+    item(kCmdAbout, L"Hakkında ve lisanslar");
+    item(kCmdExit, L"Çıkış");
+    SetMenuDefaultItem(m, kCmdShow, FALSE);
+    POINT pt;
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_host);
+    TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g_host, nullptr);
+    PostMessageW(g_host, WM_NULL, 0, 0);
+    DestroyMenu(m);
+}
+
+void OnCommand(UINT id)
+{
+    switch (id)
+    {
+    case kCmdShow:
+        if (!panel::Visible(g_panel))
+        {
+            RebuildModel(false);
+            panel::Show(g_panel, TrayIconRect());
+        }
+        break;
+    case panel::kCmdRefresh: StartPoll(true); break;
+    case kCmdSettings:
+    case panel::kCmdSettings:
+        panel::Hide(g_panel);
+        settings::Show(SettingsDevices(), g_demo ? g_model.now : Now());
+        break;
+    case kCmdOpenData: ShellExecuteW(nullptr, L"open", g_store->Dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+    case kCmdAbout:
+    {
+        std::wstring notice = ExeDir() + L"\\NOTICE.txt";
+        ShellExecuteW(nullptr, L"open", notice.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    }
+    case kCmdExit: DestroyWindow(g_host); break;
+    }
+}
+
+LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    if (msg == g_taskbarCreated && g_taskbarCreated)
+    {
+        TrayAdd(); // Explorer restarted
+        taskbar::OnTaskbarCreated();
+        RebuildModel(false);
+        return 0;
+    }
+    switch (msg)
+    {
+    case WM_TRAY:
+        switch (LOWORD(lp))
+        {
+        case NIN_SELECT:
+        case NIN_KEYSELECT: TogglePanel(TrayIconRect()); break;
+        case WM_CONTEXTMENU: ShowMenu(); break;
+        }
+        return 0;
+    case WM_SHOW_PANEL: OnCommand(kCmdShow); return 0;
+    case WM_SETTINGS_CHANGED:
+        ApplySettings();
+        taskbar::SetEnabled(g_settings.taskbar); // also repaints it (percent style, hidden devices)
+        RebuildModel(false);
+        return 0;
+    case WM_WIDGET_HOVER:
+    {
+        int idx = (int)(INT_PTR)wp;
+        Log("main: widget hover idx=%d keys=%d panel=%d", idx, (int)g_widgetKeys.size(), (int)panel::Visible(g_panel));
+        if (idx < 0 || idx >= (int)g_widgetKeys.size() || panel::Visible(g_panel))
+        {
+            hovercard::Hide();
+            return 0;
+        }
+        if (!g_demo) g_model.now = Now();
+        for (const auto &r : g_model.rows)
+            if (r.info.key == g_widgetKeys[idx]) hovercard::Show(r, g_model.now, taskbar::ItemScreenRect(idx));
+        return 0;
+    }
+    case WM_WIDGET_CLICK:
+        Log("main: widget click %d", (int)wp);
+        hovercard::Hide();
+        if (wp == 0) TogglePanel(taskbar::ScreenRect());
+        else ShowMenu();
+        return 0;
+    case WM_POLL_DONE: OnPollDone(wp, (source::Result *)lp); return 0;
+    case WM_COMMAND: OnCommand(LOWORD(wp)); return 0;
+    case WM_TIMER:
+        if (wp == kTimerPoll) OnTick();
+        else
+        {
+            KillTimer(hwnd, wp);
+            if (wp == kTimerSoon) g_startupDelay = false;
+            if (g_polling && wp == kTimerDevice) SetTimer(hwnd, kTimerDevice, kDeviceSettleMs, nullptr); // try again
+            else StartPoll(true);
+        }
+        return 0;
+    case WM_DEVICECHANGE:
+        // A Bluetooth headset connecting, a dongle plugged in...: read again once things settle, instead of
+        // waiting for the next 5-minute run. Every new event restarts the wait, so a burst is one read.
+        if (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE || wp == DBT_DEVNODES_CHANGED)
+        {
+            Log("device change 0x%04x", (unsigned)wp);
+            if (!g_demo && !g_startupDelay) SetTimer(hwnd, kTimerDevice, kDeviceSettleMs, nullptr);
+        }
+        return TRUE;
+    case WM_POWERBROADCAST:
+        if (wp == PBT_APMSUSPEND)
+        {
+            // Close the active period before sleeping; stop the timer so nothing runs on wake-up bursts.
+            if (!g_demo) g_store->MarkAll(Now());
+            KillTimer(hwnd, kTimerPoll);
+            KillTimer(hwnd, kTimerDevice);
+        }
+        else if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND)
+        {
+            SetTimer(hwnd, kTimerPoll, kTickMs, nullptr);
+            SetTimer(hwnd, kTimerSoon, 30 * 1000, nullptr); // devices reconnect a few seconds after wake-up
+        }
+        return TRUE;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION:
+        if (wp && !g_demo) g_store->MarkAll(Now());
+        return 0;
+    case WM_SETTINGCHANGE:
+        if (lp && lstrcmpW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) // theme: redraw icon and widget
+        {
+            RebuildModel(false);
+            taskbar::SetEnabled(g_settings.taskbar);
+        }
+        return 0;
+    case WM_DESTROY:
+    {
+        if (!g_demo) g_store->MarkAll(Now());
+        taskbar::Shutdown(); // give the taskbar its space back
+        if (g_devNotify) UnregisterDeviceNotification(g_devNotify);
+        NOTIFYICONDATAW nid{sizeof nid};
+        nid.hWnd = hwnd;
+        nid.uID = kTrayId;
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        PostQuitMessage(0);
+        return 0;
+    }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+// Last resort if the app ever crashes: give the taskbar its space back before Windows ends the process.
+LONG WINAPI OnCrash(EXCEPTION_POINTERS *)
+{
+    taskbar::Shutdown();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+bool HasArg(int argc, wchar_t **argv, const wchar_t *a)
+{
+    for (int i = 1; i < argc; ++i)
+        if (lstrcmpiW(argv[i], a) == 0) return true;
+    return false;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+{
+    int argc = 0;
+    wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    g_demo = HasArg(argc, argv, L"--demo");
+    bool showNow = HasArg(argc, argv, L"--show");
+    bool atStartup = HasArg(argc, argv, L"--startup");
+    if (HasArg(argc, argv, L"--log")) LogOpen((DataDir() + L"\\debug.log").c_str());
+    Log("start demo=%d", (int)g_demo);
+
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, g_demo ? L"Local\\PhevyBattery.Demo" : L"Local\\PhevyBattery");
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        if (HWND other = FindWindowW(kHostClass, g_demo ? L"demo" : L"live")) PostMessageW(other, WM_SHOW_PANEL, 0, 0);
+        return 0;
+    }
+
+    g_inst = inst;
+    SetUnhandledExceptionFilter(OnCrash);
+    EnableEcoQoS();
+    if (!panel::Init(inst)) return 1;
+    ApplySettings();
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = HostProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = kHostClass;
+    RegisterClassExW(&wc);
+    // A hidden top-level window (not message-only): it must receive power and session broadcasts.
+    g_host = CreateWindowExW(WS_EX_TOOLWINDOW, kHostClass, g_demo ? L"demo" : L"live", WS_POPUP, 0, 0, 0, 0, nullptr,
+                             nullptr, inst, nullptr);
+    g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    ChangeWindowMessageFilterEx(g_host, g_taskbarCreated, MSGFLT_ALLOW, nullptr);
+
+    g_store = std::make_unique<history::Store>(DataDir() + L"\\history");
+    g_panel = panel::Create(g_host, &g_model);
+    TrayAdd();
+    hovercard::Init(inst);
+    settings::Init(inst, g_host, WM_SETTINGS_CHANGED);
+    taskbar::Init(inst, g_host, WM_WIDGET_CLICK, WM_WIDGET_HOVER);
+    taskbar::SetEnabled(g_settings.taskbar);
+
+    if (g_demo) LoadDemo();
+    else g_store->Load(Now());
+    RebuildModel(false);
+
+    if (!g_demo)
+    {
+        SetTimer(g_host, kTimerPoll, kTickMs, nullptr);
+        // At sign-in, let Windows settle first; otherwise read right away.
+        if (atStartup)
+        {
+            g_startupDelay = true;
+            SetTimer(g_host, kTimerSoon, 60 * 1000, nullptr);
+        }
+        else StartPoll(true);
+        // Device arrivals and removals of every kind (Bluetooth audio, HID, USB dongles).
+        DEV_BROADCAST_DEVICEINTERFACE_W filter{};
+        filter.dbcc_size = sizeof filter;
+        filter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+        g_devNotify = RegisterDeviceNotificationW(g_host, &filter,
+                                                  DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES);
+    }
+    if (showNow) PostMessageW(g_host, WM_SHOW_PANEL, 0, 0);
+    // Startup allocations are not needed any more.
+    SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0)
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    panel::Shutdown();
+    if (g_trayIcon) DestroyIcon(g_trayIcon);
+    LocalFree(argv);
+    CloseHandle(mutex);
+    return 0;
+}
