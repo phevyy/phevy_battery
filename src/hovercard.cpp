@@ -221,11 +221,12 @@ void Render()
     Bitmap canvas(W, H, W * 4, PixelFormat32bppPARGB, (BYTE *)bits);
     Graphics g(&canvas);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     g.SetPixelOffsetMode(PixelOffsetModeHalf);
     g.Clear(Color(0, 0, 0, 0));
 
     Theme t = CurrentTheme();
+    // Text sits on the opaque card.
+    LayeredTarget text(bits, W, H, RGB(t.card.GetR(), t.card.GetG(), t.card.GetB()), true);
     Fonts f;
     const auto &r = g_row;
     const auto &in = r.insight;

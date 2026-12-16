@@ -4,7 +4,9 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <vector>
 
+#include "draw.h"
 #include "log.h"
 #include "text.h"
 #include "widget.h"
@@ -63,8 +65,56 @@ widget::Look CurrentLook()
     return l;
 }
 
+// The taskbar's color under the widget, for blending text with ClearType: the median of the widget's second pixel
+// row on screen (the widget is all but transparent there, and no item reaches it).
+COLORREF TaskbarColor(bool light)
+{
+    COLORREF fallback = light ? RGB(238, 238, 238) : RGB(16, 16, 16);
+    RECT r;
+    if (!g_wnd || !IsWindowVisible(g_wnd) || !GetWindowRect(g_wnd, &r) || r.right - r.left < 4 || r.bottom - r.top < 4)
+        return fallback;
+    const int w = r.right - r.left;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -1;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void *bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP dib = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    COLORREF out = fallback;
+    if (dib)
+    {
+        HGDIOBJ old = SelectObject(mem, dib);
+        if (BitBlt(mem, 0, 0, w, 1, screen, r.left, r.top + 1, SRCCOPY))
+        {
+            GdiFlush();
+            const DWORD *px = (const DWORD *)bits;
+            std::vector<int> ch[3];
+            for (int i = 0; i < w; ++i)
+                for (int k = 0; k < 3; ++k) ch[k].push_back((px[i] >> (16 - 8 * k)) & 0xFF);
+            int m[3];
+            for (int k = 0; k < 3; ++k)
+            {
+                std::nth_element(ch[k].begin(), ch[k].begin() + w / 2, ch[k].end());
+                m[k] = ch[k][w / 2];
+            }
+            out = RGB(m[0], m[1], m[2]);
+        }
+        SelectObject(mem, old);
+        DeleteObject(dib);
+    }
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return out;
+}
+
 void Paint(int W, int H, const widget::Layout &layout)
 {
+    const widget::Look look = CurrentLook();
+    const COLORREF behind = TaskbarColor(look.light);
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = W;
@@ -85,10 +135,10 @@ void Paint(int W, int H, const widget::Layout &layout)
     {
         Bitmap canvas(W, H, W * 4, PixelFormat32bppPARGB, (BYTE *)bits);
         Graphics g(&canvas);
-        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); // ClearType needs an opaque background
         // Alpha 1 everywhere so the whole widget takes clicks.
         g.Clear(Color(1, 0, 0, 0));
-        widget::Draw(g, g_items, CurrentLook(), layout, (float)H, g_hoverIdx);
+        draw::LayeredTarget text(bits, W, H, behind, false); // grayscale, like the clock beside it
+        widget::Draw(g, g_items, look, layout, (float)H, g_hoverIdx);
     }
     POINT src{0, 0};
     SIZE size{W, H};

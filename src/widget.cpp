@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "draw.h"
 #include "text.h"
 
 using namespace Gdiplus;
@@ -57,13 +58,12 @@ Color LevelColor(const Item &it, const Palette &p)
     return p.fg;
 }
 
-float TextWidth(Graphics &g, const std::wstring &s, const Font &f)
+float TextWidth(Graphics &g, const std::wstring &s, const Font &f) { return std::ceil(draw::TextWidth(g, s, f)); }
+
+// Centered both ways in r.
+void Centered(Graphics &g, const wchar_t *s, const Font &f, const Color &c, const RectF &r)
 {
-    StringFormat fmt(StringFormat::GenericTypographic());
-    fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
-    RectF box;
-    g.MeasureString(s.c_str(), -1, &f, PointF(0, 0), &fmt, &box);
-    return std::ceil(box.Width);
+    draw::Text(g, s, f, c, r, StringAlignmentCenter, StringAlignmentCenter, false);
 }
 
 void RoundRect(GraphicsPath &p, const RectF &r, float rad)
@@ -149,12 +149,6 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
     Font bolt(&icons, S(10), FontStyleRegular, UnitPixel);
     Font ringNum(&semi, S(9.5f), FontStyleRegular, UnitPixel);
     Font badgeGlyph(&icons, S(7), FontStyleRegular, UnitPixel);
-    StringFormat left(StringFormat::GenericTypographic());
-    left.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
-    left.SetLineAlignment(StringAlignmentCenter);
-    StringFormat center(StringFormat::GenericTypographic());
-    center.SetAlignment(StringAlignmentCenter);
-    center.SetLineAlignment(StringAlignmentCenter);
 
     const float cy = H / 2;
     for (size_t i = 0; i < items.size() && i < layout.spans.size(); ++i)
@@ -162,21 +156,20 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
         const Item &it = items[i];
         const BYTE a = it.asleep ? 130 : 255;
         const Color fg = Alpha(p.fg, a), level = Alpha(LevelColor(it, p), a);
-        SolidBrush fgBrush(fg);
         float x = layout.spans[i].first + S(kPad);
 
         // Device icon (smaller next to a ring).
         float iconW = look.style == Style::Ring ? S(kRingIcon) : S(kIcon);
-        g.DrawString(Glyph(it.kind), -1, look.style == Style::Ring ? &smallGlyph : &glyph,
-                     RectF(x, cy - S(10), iconW, S(20)), &center, &fgBrush);
+        Centered(g, Glyph(it.kind), look.style == Style::Ring ? smallGlyph : glyph, fg,
+                 RectF(x, cy - S(10), iconW, S(20)));
         if (look.badge && it.conn != Conn::Unknown)
         {
             // A small disc on the icon's lower right corner, cut out of the icon by the taskbar color.
             float bx = x + iconW - S(2), by = cy + S(5.5f), r = S(4.6f);
             SolidBrush bg(p.badgeBg);
             g.FillEllipse(&bg, bx - r, by - r, 2 * r, 2 * r);
-            g.DrawString(it.conn == Conn::Bluetooth ? L"" : L"", -1, &badgeGlyph,
-                         RectF(bx - r, by - r, 2 * r, 2 * r), &center, &fgBrush);
+            Centered(g, it.conn == Conn::Bluetooth ? L"\uE702" : L"\uE88E", badgeGlyph, fg,
+                     RectF(bx - r, by - r, 2 * r, 2 * r));
         }
         x += iconW;
 
@@ -192,9 +185,9 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
             // Classic: the bar carries the color, the number turns red only when low.
             // Compact: no bar, so the number itself carries the level color (except while charging).
             Color textColor = IsLow(it) || (!classic && IsMid(it)) ? level : fg;
-            SolidBrush textBrush(textColor);
             float ty = classic ? cy - S(11) : cy - S(8);
-            g.DrawString(label.c_str(), -1, &font, RectF(x, ty, tw + S(2), S(16)), &left, &textBrush);
+            draw::Text(g, label, font, textColor, RectF(x, ty, tw + S(2), S(16)), StringAlignmentNear,
+                       StringAlignmentCenter, false);
             if (classic)
             {
                 float barY = cy + S(6), bh = std::max(2.0f, S(2));
@@ -209,9 +202,8 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
             x += tw;
             if (it.charging)
             {
-                SolidBrush b(Alpha(p.blue, a));
-                g.DrawString(L"", -1, &bolt, RectF(x + S(3), cy - S(classic ? 9 : 6), S(kBolt - 3), S(12)),
-                             &center, &b);
+                Centered(g, L"\uE945", bolt, Alpha(p.blue, a),
+                         RectF(x + S(3), cy - S(classic ? 9 : 6), S(kBolt - 3), S(12)));
             }
             break;
         }
@@ -230,7 +222,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
                 g.DrawArc(&arc, ring, -90, 360.0f * std::min(it.percent, 100) / 100.0f);
             }
             std::wstring n = it.percent >= 0 ? std::to_wstring(it.percent) : L"?";
-            g.DrawString(n.c_str(), -1, &ringNum, ring, &center, &fgBrush);
+            Centered(g, n.c_str(), ringNum, fg, ring);
             break;
         }
         case Style::Battery:
@@ -257,7 +249,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
             if (it.charging)
             {
                 Font b(&icons, S(8.5f), FontStyleRegular, UnitPixel);
-                g.DrawString(L"", -1, &b, body, &center, &fgBrush);
+                Centered(g, L"\uE945", b, fg, body);
             }
             break;
         }
