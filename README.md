@@ -67,7 +67,7 @@ How many hours a full charge gives today, compared with the first days.
   off the taskbar right away, and plugging it back brings it back. A sleeping receiver mouse lights up again
   on its first movement. (A mouse switched off while its receiver stays plugged in is noticed at the next
   read.)
-- 📍 **Pinned devices:** a device you pin stays on the taskbar while it is away, faded, with "–" for the level.
+- 📍 **Pinned devices:** a device you pin stays on the taskbar while it is away, as a faded, crossed-out icon.
 - ⏳ **Remaining-use prediction with a confidence range:** "5–6 h of use · runs out Thu 15:00". The drain rate
   combines the current charge and the device's history, each weighted by how well it is known, and the
   range (~80%) comes from how much your days differ from one another. It narrows as the app learns.
@@ -369,8 +369,8 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 - ⚡ **Anlık bağlantı:** Bluetooth'u ya da kulaklığı kapatınca, USB alıcıyı çıkarınca cihaz görev çubuğundan
   hemen kalkar; geri takınca hemen döner. Uykudaki alıcılı mouse ilk harekette yeniden canlanır. (Alıcı
   takılıyken kapatılan mouse bir sonraki okumada fark edilir.)
-- 📍 **Sabitlenen cihazlar:** sabitlediğin cihaz bağlı değilken de görev çubuğunda soluk olarak, yüzde yerine
-  "–" ile durur.
+- 📍 **Sabitlenen cihazlar:** sabitlediğin cihaz bağlı değilken de görev çubuğunda soluk ve üstü çizili ikon
+  olarak durur.
 - ⏳ **Güven aralıklı kalan süre tahmini:** "5–6 sa kullanım · bitiş Perşembe 15:00". Tüketim hızı, mevcut
   şarj ile cihazın geçmişinin, her birinin ne kadar güvenilir olduğuna göre ağırlıklandırılmasıyla bulunur;
   aralık (~%80) günlerinin birbirinden ne kadar farklı olduğundan hesaplanır ve öğrendikçe daralır.

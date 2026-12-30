@@ -22,11 +22,7 @@ const wchar_t *Glyph(const std::string &kind)
     return L"";
 }
 
-std::wstring Label(const Item &it)
-{
-    if (it.off) return L"\u2013";
-    return it.percent >= 0 ? FormatPercent(it.percent) : L"?";
-}
+std::wstring Label(const Item &it) { return it.percent >= 0 ? FormatPercent(it.percent) : L"?"; }
 
 // Item geometry in DIPs.
 constexpr float kPad = 5, kIcon = 16, kGap = 5, kBolt = 13, kSpacing = 2;
@@ -116,6 +112,12 @@ Layout Measure(const std::vector<Item> &items, const Look &look)
         const Item &it = items[i];
         if (i) x += kSpacing * s;
         float start = x, w;
+        if (it.off) // pinned and away: the crossed-out icon alone
+        {
+            x += (kPad + kIcon + kPad) * s;
+            l.spans.push_back({start, x});
+            continue;
+        }
         switch (look.style)
         {
         case Style::Ring: w = kPad + kRingIcon + kRingGap + kRing + kPad; break;
@@ -158,7 +160,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
     for (size_t i = 0; i < items.size() && i < layout.spans.size(); ++i)
     {
         const Item &it = items[i];
-        const BYTE a = it.off ? 90 : it.asleep ? 130 : 255;
+        const BYTE a = it.off ? 140 : it.asleep ? 130 : 255;
         const Color fg = Alpha(p.fg, a), level = Alpha(LevelColor(it, p), a);
         float x = layout.spans[i].first + S(kPad);
 
@@ -176,6 +178,18 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
                      RectF(bx - r, by - r, 2 * r, 2 * r));
         }
         x += iconW;
+        if (it.off)
+        {
+            const float left = x - iconW + S(1), right = x - S(1), top = cy - S(8), bottom = cy + S(8);
+            // A wider stroke in the taskbar's color first, so the line stands apart from the icon.
+            Pen gap(look.light ? Color(255, 238, 238, 238) : Color(255, 31, 31, 31), S(3.6f));
+            g.DrawLine(&gap, left, top, right, bottom);
+            Pen slash(Alpha(p.fg, 190), S(1.4f));
+            slash.SetStartCap(LineCapRound);
+            slash.SetEndCap(LineCapRound);
+            g.DrawLine(&slash, left, top, right, bottom);
+            continue;
+        }
 
         switch (look.style)
         {
@@ -225,7 +239,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
                 arc.SetEndCap(LineCapRound);
                 g.DrawArc(&arc, ring, -90, 360.0f * std::min(it.percent, 100) / 100.0f);
             }
-            std::wstring n = it.off ? L"\u2013" : it.percent >= 0 ? std::to_wstring(it.percent) : L"?";
+            std::wstring n = it.percent >= 0 ? std::to_wstring(it.percent) : L"?";
             Centered(g, n.c_str(), ringNum, fg, ring);
             break;
         }

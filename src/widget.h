@@ -30,7 +30,7 @@ struct Item
     bool charging = false;
     bool asleep = false;
     Conn conn = Conn::Unknown;
-    bool off = false; // pinned and not connected: faded, "–" for the level
+    bool off = false; // pinned and not connected: the icon alone, faded and crossed out
 };
 
 struct Look
