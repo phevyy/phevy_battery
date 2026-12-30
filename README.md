@@ -54,7 +54,7 @@ How many hours a full charge gives today, compared with the first days.
 - 📌 **Taskbar widget:** an icon, the percentage and a thin level bar per device, left of the clock (amber at
   40%, red at 20%, blue with ⚡ while charging). Click for the panel, right-click for the menu. On
   Windows 10 the task list is narrowed so app buttons never slide under the widget, and restored on exit.
-  If BatteryHub's own widget is there too, it sits to its left. Tested on Windows 10; not yet on Windows 11.
+  If BatteryHub's own widget is there too, it sits to its left. Tested on Windows 10; a first check on Windows 11 found it sitting correctly.
 - 🎨 **Four widget styles**, chosen in Settings > Appearance with a live preview: Classic (percentage with a
   level bar), Compact (colored percentage), Ring (a ring that fills up) and Battery (a small battery). An
   optional badge on each icon shows how the device is connected (Bluetooth or USB receiver).
@@ -299,7 +299,7 @@ BatteryHub, shipped in `engine\`, is not covered by it and keeps its own license
 - [x] Settings window
 - [x] Installer
 - [x] English interface
-- [ ] Test the taskbar widget on Windows 11
+- [ ] Test the taskbar widget on Windows 11 more (full taskbar, several monitors)
 - [ ] winget package and code signing
 - [ ] GATT Battery Service for Bluetooth LE devices
 - [ ] Our own drivers for popular dongle mice (from official/independent documentation)
@@ -357,7 +357,7 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 - 📌 **Görev çubuğu widget'ı:** saatin solunda her cihaz için ikon, yüzde ve altında ince bir pil çubuğu
   (%40'ta turuncu, %20'de kırmızı, şarjda mavi ve ⚡). Tıklayınca panel açılır, sağ tıklayınca menü gelir.
   Windows 10'da uygulama düğmeleri widget'ın altına girmesin diye görev listesi daraltılır, çıkışta eski
-  hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir. Windows 10'da denendi; Windows 11'de henüz denenmedi.
+  hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir. Windows 10'da denendi; Windows 11'deki ilk kontrolde de düzgün oturdu.
 - 🎨 **Dört widget stili**, Ayarlar > Görünüm'de canlı önizlemeyle seçilir: Klasik (yüzde ve altında çubuk),
   Kompakt (renkli yüzde), Halka (dolan halka) ve Pil (dolan küçük pil). İsteğe bağlı rozet, her ikonun
   köşesinde cihazın nasıl bağlı olduğunu gösterir (Bluetooth ya da USB alıcı).
@@ -602,7 +602,7 @@ Phevy Battery'nin kendi kodu [MIT Lisansı](LICENSE) ile lisanslanmıştır.
 - [x] Ayarlar penceresi
 - [x] Kurulum programı
 - [x] İngilizce arayüz
-- [ ] Görev çubuğu widget'ını Windows 11'de denemek
+- [ ] Görev çubuğu widget'ını Windows 11'de daha ayrıntılı denemek (dolu görev çubuğu, birden çok ekran)
 - [ ] winget paketi ve kod imzalama
 - [ ] Bluetooth LE cihazlar için GATT Battery Service
 - [ ] Popüler dongle'lı mouse'lar için kendi sürücülerimiz (resmi/bağımsız dokümanlardan)
