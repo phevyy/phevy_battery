@@ -179,7 +179,7 @@ void Paint(HWND hwnd, HDC hdc)
     GetClientRect(hwnd, &rc);
     int W = rc.right, H = rc.bottom;
     HDC mem = CreateCompatibleDC(hdc);
-    HBITMAP bmp = CreateCompatibleBitmap(hdc, W, H);
+    HBITMAP bmp = CreateBackBuffer(W, H);
     HGDIOBJ old = SelectObject(mem, bmp);
     {
         Graphics g(mem);
@@ -370,7 +370,7 @@ std::wstring HealthText(const Row &r)
 {
     const auto &in = r.insight;
     std::wstring s;
-    if (in.healthPct >= 0) s = tx(L"Pil sağlığı ", L"Battery health ") + PercentText(in.healthPct);
+    if (in.healthPct >= 0) s = tx(L"Pil sağlığı ", L"Health ") + PercentText(in.healthPct);
     else
         s = tx(L"Sağlık öğreniliyor (", L"Learning health (") + std::to_wstring(in.healthSegments) + L"/" +
             std::to_wstring(analytics::kHealthMinSegments) + tx(L" şarj)", L" charges)");

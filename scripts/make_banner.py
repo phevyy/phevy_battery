@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from make_icon import GREEN, ROOT, WHITE, render
 
 DOCS = os.path.join(ROOT, "docs")
-BACK = (20, 21, 24)
+BACK = (13, 11, 28)
 MUTED = (158, 163, 174)
 
 TEXT = {
@@ -45,7 +45,7 @@ def banner(lang):
     d.text((216, 128), "Phevy Battery", font=font("segoeuib.ttf", 58), fill=WHITE, anchor="lm")
     for i, line in enumerate(headline):
         d.text((80, 232 + i * 76), line, font=font("seguisb.ttf", 56), fill=WHITE)
-    d.text((80, 482), sub, font=font("segoeui.ttf", 34), fill=GREEN)
+    d.text((80, 482), sub, font=font("segoeui.ttf", 34), fill=(186, 150, 255))
 
     # the widget exactly as it looks on the taskbar (first row of styles.png)
     strip = Image.open(os.path.join(DOCS, "styles.png")).crop((150, 12, 522, 56))

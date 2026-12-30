@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include "log.h"
 #include "text.h"
@@ -184,6 +185,24 @@ bool Store::Record(const std::vector<DeviceReading> &devs, int64_t now, bool com
             continue;
         }
         d.doubt = false;
+        const Sample *last = d.samples.empty() ? nullptr : &d.samples.back();
+        bool jump = last && r.connected && !r.asleep && !r.charging && !last->charging && r.percent >= 0 &&
+                    last->percent >= 0 && std::abs(r.percent - last->percent) >= kJumpPct &&
+                    now - d.lastSeen <= kAsleepGraceSec;
+        bool confirmed = d.heldPercent >= 0 && std::abs(r.percent - d.heldPercent) < kJumpPct &&
+                         now - d.heldAt >= kConfirmAfterSec;
+        if (jump && !confirmed)
+        {
+            if (d.heldPercent < 0 || std::abs(r.percent - d.heldPercent) >= kJumpPct)
+            {
+                Log("history: %s jumps %d%% -> %d%%: confirm before showing", r.key.c_str(), last->percent, r.percent);
+                d.heldPercent = r.percent;
+                d.heldAt = now;
+            }
+            wantConfirm = true;
+            continue; // keep showing the last level
+        }
+        d.heldPercent = -1;
         if (d.info.name != r.name || d.info.kind != r.kind || d.info.via != r.via) indexChanged = true;
         if (now - d.lastSeen > 6 * 3600) indexChanged = true; // keep lastSeen in the index roughly current
         d.info = r;

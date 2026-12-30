@@ -17,6 +17,10 @@ constexpr int64_t kMemoryDays = 180; // samples kept in memory for analysis
 // A device that drops out of a complete (engine) poll is first taken as asleep: a sleeping mouse stops
 // answering its receiver. Only after this long without a reading is it recorded as disconnected.
 constexpr int64_t kAsleepGraceSec = 30 * 60;
+// Some devices report a wrong level now and then (10% -> 1% -> 10%). A change this big without charging,
+// between two reads close together, is shown only when a later read says the same.
+constexpr int kJumpPct = 8;
+constexpr int64_t kConfirmAfterSec = 20; // one poll delivers the same Bluetooth read twice, seconds apart
 
 // Should `next` be appended after `last`?
 inline bool ShouldAppend(const Sample &last, const Sample &next)
@@ -31,6 +35,8 @@ struct Device
     std::vector<Sample> samples;   // oldest first
     int64_t lastSeen = 0;          // last time it was in a poll
     bool doubt = false;            // the last complete poll said "asleep / unreadable / gone": not believed yet
+    int heldPercent = -1;          // a sudden jump waiting for a second read
+    int64_t heldAt = 0;
 };
 
 class Store
@@ -45,6 +51,7 @@ public:
     // A device that was awake and is suddenly asleep, unreadable or missing in a complete poll is not
     // believed the first time (a busy PC can make the engine miss an answer): its state is kept and
     // Record returns true, asking for a confirming poll soon. The second such poll in a row is believed.
+    // A sudden jump of the level (kJumpPct) is held back the same way.
     bool Record(const std::vector<DeviceReading> &devices, int64_t now, bool complete);
     // Writes the current state of every connected device right now (before sleep / shutdown), so the
     // time the PC is off is never mistaken for active time.

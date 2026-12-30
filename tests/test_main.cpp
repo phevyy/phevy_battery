@@ -8,6 +8,7 @@
 
 #include "../src/analytics.h"
 #include "../src/history.h"
+#include "../src/report.h"
 #include <windows.h>
 #include "../src/simulate.h"
 #include "../src/source.h"
@@ -462,8 +463,68 @@ static void TestUpdate()
     DeleteFileW(f.c_str());
 }
 
+static void TestJumpFilter()
+{
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring dir = std::wstring(tmp) + L"phevy_jump_test";
+    history::Store st(dir);
+    int64_t t = kStart;
+    auto read = [&](int percent, bool charging = false) {
+        DeviceReading d{"x:1", "Mouse", "mouse", "2.4 GHz receiver"};
+        d.percent = percent;
+        d.charging = charging;
+        return st.Record({d}, t, true);
+    };
+    auto shown = [&] { return st.Devices()["x:1"].info.percent; };
+    read(10);
+    t += 300;
+    CHECK(read(1), "a jump asks for a confirming read");
+    CHECK(shown() == 10, "shown %d, want 10", shown());
+    t += 3;
+    read(1);
+    CHECK(shown() == 10, "the same read seconds later does not confirm: %d", shown());
+    t += 30;
+    read(10);
+    CHECK(shown() == 10 && st.Devices()["x:1"].heldPercent < 0, "back to normal: %d", shown());
+    t += 300;
+    read(60);
+    t += 30;
+    read(60);
+    CHECK(shown() == 60, "a second read confirms: %d", shown());
+    t += 300;
+    read(58);
+    CHECK(shown() == 58, "small change shown at once: %d", shown());
+    t += 300;
+    read(90, true);
+    CHECK(shown() == 90, "charging is not filtered: %d", shown());
+    t += 2 * history::kAsleepGraceSec;
+    read(20);
+    CHECK(shown() == 20, "after a long gap not filtered: %d", shown());
+    DeleteFileW((dir + L"\\devices.tsv").c_str());
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*.csv").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE)
+    {
+        do DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+        while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+static void TestReportIds()
+{
+    CHECK(report::VidPid(L"USB\\VID_046d&PID_C547\\SERIAL123") == "046D:C547", "usb id");
+    std::string bt = report::VidPid(L"HID\\{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&02046d_PID&b023_REV&0007_d0a1b2c3d4e5\\9&0");
+    CHECK(bt == "046D:B023", "bluetooth id: %s", bt.c_str());
+    CHECK(report::VidPid(L"USB\\ROOT_HUB30\\4&1") == "", "no vendor id");
+}
+
 int main()
 {
+    TestJumpFilter();
+    TestReportIds();
     TestUpdate();
     TestRangeText();
     TestHabitProjection();

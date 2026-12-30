@@ -19,14 +19,17 @@
 #include "draw.h"
 #include "history.h"
 #include "log.h"
+#include "menu.h"
 #include "hovercard.h"
 #include "panel.h"
+#include "report.h"
 #include "settings.h"
 #include "simulate.h"
 #include "source.h"
 #include "taskbar.h"
 #include "text.h"
 #include "update.h"
+#include "widget.h"
 #include "version.h"
 
 namespace {
@@ -48,6 +51,7 @@ constexpr UINT kTrayId = 1;
 constexpr UINT_PTR kTimerPoll = 1, kTimerSoon = 2, kTimerDevice = 3;
 constexpr UINT kTickMs = 60 * 1000;
 constexpr UINT kDeviceSettleMs = 4 * 1000; // Windows needs a moment to get a headset's battery level
+constexpr int64_t kDeviceGapSec = 20;      // at least this long between two reads caused by device changes
 constexpr unsigned kEngineTimeoutMs = 45 * 1000;
 
 enum Cmd : UINT
@@ -57,6 +61,7 @@ enum Cmd : UINT
     kCmdUpdate,      // install the available update
     kCmdCheckUpdate, // look for one now
     kCmdOpenData,
+    kCmdReport,      // "my device is missing"
     kCmdAbout,
     kCmdExit,
 };
@@ -80,6 +85,7 @@ std::vector<std::string> g_widgetKeys; // device key of each taskbar widget item
 struct AlertState
 {
     bool low = false, full = false, limit = false;
+    int64_t lowAt = 0; // when the low-battery notification was last shown
 };
 std::map<std::string, AlertState> g_alerts;
 
@@ -163,6 +169,30 @@ HICON MakeLogoIcon(int percent, bool charging)
     return icon;
 }
 
+// The other tray style: just the level, in large digits in the level's color.
+HICON MakeNumberIcon(int percent, bool charging)
+{
+    using namespace Gdiplus;
+    int s = GetSystemMetrics(SM_CXSMICON);
+    Bitmap bmp(s, s, PixelFormat32bppARGB);
+    Graphics g(&bmp);
+    g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    const bool light = widget::LightTaskbar();
+    Color color = charging ? Color(77, 166, 255) : percent <= 20 ? Color(242, 95, 92)
+                  : percent <= 40 ? Color(245, 184, 61) : light ? Color(25, 25, 25) : Color(255, 255, 255);
+    FontFamily family(L"Segoe UI");
+    Font font(&family, s * (percent >= 100 ? 0.62f : 0.88f), FontStyleBold, UnitPixel);
+    StringFormat format(StringFormat::GenericTypographic());
+    format.SetAlignment(StringAlignmentCenter);
+    format.SetLineAlignment(StringAlignmentCenter);
+    SolidBrush brush(color);
+    const std::wstring text = std::to_wstring(percent);
+    g.DrawString(text.c_str(), -1, &font, RectF(-2, 0, s + 4.0f, (REAL)s), &format, &brush);
+    HICON icon = nullptr;
+    bmp.GetHICON(&icon);
+    return icon;
+}
+
 void TrayAdd()
 {
     NOTIFYICONDATAW nid{sizeof nid};
@@ -180,7 +210,7 @@ void TrayAdd()
 
 void TrayUpdate(const std::wstring &tip, int percent, bool charging)
 {
-    HICON icon = MakeLogoIcon(percent, charging);
+    HICON icon = g_settings.trayStyle == 1 && percent >= 0 ? MakeNumberIcon(percent, charging) : MakeLogoIcon(percent, charging);
     NOTIFYICONDATAW nid{sizeof nid};
     nid.hWnd = g_host;
     nid.uID = kTrayId;
@@ -202,7 +232,7 @@ void Notify(const std::wstring &title, const std::wstring &text, bool isUpdate =
     nid.hWnd = g_host;
     nid.uID = kTrayId;
     nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME | (g_settings.sound ? 0 : NIIF_NOSOUND);
     lstrcpynW(nid.szInfoTitle, title.c_str(), ARRAYSIZE(nid.szInfoTitle));
     lstrcpynW(nid.szInfo, text.c_str(), ARRAYSIZE(nid.szInfo));
     Shell_NotifyIconW(NIM_MODIFY, &nid);
@@ -221,11 +251,11 @@ void CheckAlerts(const panel::Row &r)
     const auto &in = r.insight;
     AlertState &a = g_alerts[r.info.key];
     std::wstring name = Widen(r.info.name);
-    if (!r.info.connected || in.percent < 0) return;
+    if (!r.info.connected || in.percent < 0 || settings::Muted(r.info.key)) return;
     if (in.charging)
     {
         a.low = false;
-        if (in.percent >= 100 && !a.full)
+        if (g_settings.alertFull && in.percent >= 100 && !a.full)
         {
             a.full = true;
             Notify(name + tx(L" doldu", L" is fully charged"),
@@ -241,13 +271,17 @@ void CheckAlerts(const panel::Row &r)
         return;
     }
     a.full = a.limit = false;
-    bool lowLevel = in.percent <= g_settings.lowPercent;
+    const int own = settings::DeviceLowPercent(r.info.key);
+    bool lowLevel = in.percent <= (own ? own : g_settings.lowPercent);
     // Use the early end of the range: better a reminder a little early than a dead mouse.
     double soonest = in.remainingHoursLo > 0 ? in.remainingHoursLo : in.remainingHours;
     bool lowTime = soonest > 0 && soonest <= g_settings.lowMinutes / 60.0;
-    if ((lowLevel || lowTime) && !a.low)
+    // Once per charge, or again every so often when asked for (not while the device sleeps).
+    bool again = a.low && g_settings.repeatMinutes && !r.info.asleep && Now() - a.lowAt >= g_settings.repeatMinutes * 60;
+    if (g_settings.alertLow && (lowLevel || lowTime) && (!a.low || again))
     {
         a.low = true;
+        a.lowAt = Now();
         std::wstring text = FormatPercent(in.percent);
         if (in.remainingHours > 0)
             text += tx(L" · tahminen ", L" · about ") + FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi) +
@@ -270,6 +304,8 @@ void RebuildModel(bool alerts)
         panel::Row r;
         r.info = d.info;
         r.lastSeen = d.lastSeen;
+        const std::wstring own = settings::DeviceName(r.info.key);
+        if (!own.empty()) r.info.name = Narrow(own);
         r.insight = analytics::Analyze(d.samples, now, LocalOffsetSec());
         if (r.insight.percent < 0) r.insight.percent = d.info.percent;
         for (auto it = d.samples.rbegin(); it != d.samples.rend(); ++it)
@@ -337,7 +373,9 @@ std::vector<settings::Device> SettingsDevices()
 {
     std::vector<settings::Device> out;
     for (const auto &r : g_model.rows)
-        out.push_back({r.info.key, r.info.name, r.info.kind, r.info.via, r.info.connected, r.lastSeen});
+        // the device's own name: the window shows the chosen one over it
+        out.push_back({r.info.key, g_store->Devices()[r.info.key].info.name, r.info.kind, r.info.via, r.info.connected,
+                       r.lastSeen, r.insight.percent, r.insight.charging});
     return out;
 }
 
@@ -348,6 +386,7 @@ void ApplySettings()
                 : g_settings.language == 2 ? Lang::En
                                            : SystemLanguage());
     SetPercentSignFirst(g_settings.percentFirst);
+    draw::SetThemeMode(g_settings.theme);
 }
 
 // ---- polling --------------------------------------------------------------------------------------------
@@ -690,33 +729,57 @@ void TogglePanel(const RECT &anchor)
     }
 }
 
+std::wstring ReportPath() { return DataDir() + L"\\device-report.txt"; }
+
+bool WriteReport()
+{
+    std::vector<DeviceReading> devices;
+    for (const auto &kv : g_store->Devices()) devices.push_back(kv.second.info);
+    return report::Write(ReportPath(), devices, CurrentVersion());
+}
+
+// Writes the report, shows it in Notepad and offers the page where it can be attached to an issue.
+void ReportMissingDevice()
+{
+    if (!WriteReport())
+    {
+        Notify(tx(L"Rapor yazılamadı", L"Could not write the report"), ReportPath());
+        return;
+    }
+    ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + ReportPath() + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    std::wstring text = tx(L"Cihaz raporu hazır ve Not Defteri'nde açıldı. Hiçbir yere gönderilmedi.\n\n"
+                           L"Bildirmek için dosyayı kontrol edip GitHub'da yeni bir kayda ekleyin. Sayfa açılsın mı?",
+                           L"The device report is ready and open in Notepad. It has not been sent anywhere.\n\n"
+                           L"To report it, check the file and attach it to a new GitHub issue. Open that page?");
+    if (MessageBoxW(nullptr, text.c_str(), L"Phevy Battery", MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDYES)
+        ShellExecuteW(nullptr, L"open", L"https://github.com/phevyy/phevy_battery/issues/new", nullptr, nullptr,
+                      SW_SHOWNORMAL);
+}
+
+// The tray's and the widget's menu (menu.cpp), with the connected devices on top.
 void ShowMenu()
 {
-    HMENU m = CreatePopupMenu();
-    auto item = [&](UINT id, const wchar_t *text, bool checked = false) {
-        AppendMenuW(m, MF_STRING | (checked ? MF_CHECKED : 0), id, text);
-    };
+    hovercard::Hide();
+    panel::Hide(g_panel);
+    std::vector<menu::Device> devices;
+    for (const auto &r : g_model.rows)
+        if (r.info.connected && r.insight.percent >= 0 && devices.size() < 4)
+            devices.push_back({r.info.kind, Widen(r.info.name), r.insight.percent, r.insight.charging});
+
+    std::vector<menu::Item> items;
     if (UpdateAvailable())
-    {
-        item(kCmdUpdate, (tx(L"Güncelle: sürüm ", L"Update to version ") + Widen(g_update.version)).c_str());
-        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    }
-    item(kCmdShow, tx(L"Paneli aç", L"Open panel").c_str());
-    item(panel::kCmdRefresh, tx(L"Şimdi yenile", L"Refresh now").c_str());
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(kCmdSettings, tx(L"Ayarlar\u2026", L"Settings\u2026").c_str());
-    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-    item(kCmdOpenData, tx(L"Veri klasörünü aç", L"Open data folder").c_str());
-    item(kCmdCheckUpdate, tx(L"Güncellemeleri denetle", L"Check for updates").c_str());
-    item(kCmdAbout, tx(L"Hakkında ve lisanslar", L"About and licenses").c_str());
-    item(kCmdExit, tx(L"Çıkış", L"Exit").c_str());
-    SetMenuDefaultItem(m, kCmdShow, FALSE);
-    POINT pt;
-    GetCursorPos(&pt);
+        items.push_back({kCmdUpdate, L"\uE896", tx(L"Güncelle: sürüm ", L"Update to version ") + Widen(g_update.version),
+                         false, menu::Style::Accent});
+    items.push_back({kCmdShow, L"\uE8A9", tx(L"Paneli aç", L"Open panel")});
+    items.push_back({panel::kCmdRefresh, L"\uE72C", tx(L"Şimdi yenile", L"Refresh now")});
+    items.push_back({kCmdSettings, L"\uE713", tx(L"Ayarlar", L"Settings"), true});
+    items.push_back({kCmdReport, L"\uE9CE", tx(L"Cihazım görünmüyor", L"My device is missing")});
+    items.push_back({kCmdOpenData, L"\uE838", tx(L"Veri klasörünü aç", L"Open data folder"), true});
+    items.push_back({kCmdCheckUpdate, L"\uE895", tx(L"Güncellemeleri denetle", L"Check for updates")});
+    items.push_back({kCmdAbout, L"\uE946", tx(L"Hakkında ve lisanslar", L"About and licenses")});
+    items.push_back({kCmdExit, L"\uE7E8", tx(L"Çıkış", L"Exit"), true, menu::Style::Danger});
     SetForegroundWindow(g_host);
-    TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g_host, nullptr);
-    PostMessageW(g_host, WM_NULL, 0, 0);
-    DestroyMenu(m);
+    menu::Show(g_inst, g_host, Widen(CurrentVersion()), std::move(devices), std::move(items));
 }
 
 void OnCommand(UINT id)
@@ -737,6 +800,7 @@ void OnCommand(UINT id)
         settings::Show(SettingsDevices(), g_demo ? g_model.now : Now());
         break;
     case kCmdOpenData: ShellExecuteW(nullptr, L"open", g_store->Dir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
+    case kCmdReport: ReportMissingDevice(); break;
     case kCmdAbout:
     {
         std::wstring notice = ExeDir() + L"\\NOTICE.txt";
@@ -775,6 +839,17 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_UPDATE_CHECKED: OnUpdateChecked(wp != 0, (update::Release *)lp); return 0;
     case WM_UPDATE_DOWNLOADED: OnUpdateDownloaded((Download *)lp); return 0;
     case WM_SETTINGS_CHANGED:
+        switch (wp) // what the settings window asks for
+        {
+        case settings::kTestNotification:
+            Notify(tx(L"Deneme bildirimi", L"Test notification"),
+                   tx(L"Bildirimler böyle görünecek.", L"This is how notifications look."));
+            return 0;
+        case settings::kCheckUpdates: CheckForUpdate(true); return 0;
+        case settings::kReportDevice: ReportMissingDevice(); return 0;
+        case settings::kOpenData: OnCommand(kCmdOpenData); return 0;
+        case settings::kOpenLicenses: OnCommand(kCmdAbout); return 0;
+        }
         ApplySettings();
         taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
         taskbar::SetEnabled(g_settings.taskbar); // also repaints it (percent style, hidden devices)
@@ -818,7 +893,11 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE || wp == DBT_DEVNODES_CHANGED)
         {
             Log("device change 0x%04x", (unsigned)wp);
-            if (!g_demo && !g_startupDelay) SetTimer(hwnd, kTimerDevice, kDeviceSettleMs, nullptr);
+            if (!g_demo && !g_startupDelay)
+            {
+                const int64_t wait = std::clamp<int64_t>(g_lastEngine + kDeviceGapSec - Now(), 0, kDeviceGapSec);
+                SetTimer(hwnd, kTimerDevice, std::max(kDeviceSettleMs, (UINT)wait * 1000), nullptr);
+            }
         }
         return TRUE;
     case WM_POWERBROADCAST:
@@ -890,6 +969,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     bool atStartup = HasArg(argc, argv, L"--startup");
     if (HasArg(argc, argv, L"--log")) LogOpen((DataDir() + L"\\debug.log").c_str());
     Log("start demo=%d", (int)g_demo);
+
+    if (HasArg(argc, argv, L"--report")) // write the device report and exit
+    {
+        g_store = std::make_unique<history::Store>(DataDir() + L"\\history");
+        g_store->Load(Now());
+        return WriteReport() ? 0 : 1;
+    }
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, g_demo ? L"Local\\PhevyBattery.Demo" : L"Local\\PhevyBattery");
     if (GetLastError() == ERROR_ALREADY_EXISTS)

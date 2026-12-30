@@ -9,7 +9,7 @@ namespace draw {
 
 struct Theme
 {
-    Gdiplus::Color bg, card, border, text, sub, track, green, amber, red, blue, hover;
+    Gdiplus::Color bg, card, border, text, sub, track, green, amber, red, blue, hover, accent, accent2;
 };
 
 struct Fonts
@@ -19,11 +19,15 @@ struct Fonts
     Gdiplus::FontFamily icons{L"Segoe MDL2 Assets"};
 };
 
-Theme CurrentTheme(); // follows "SystemUsesLightTheme" (the taskbar's mode)
+Theme CurrentTheme(); // follows "SystemUsesLightTheme" (the taskbar's mode) unless SetThemeMode says otherwise
+void SetThemeMode(int mode); // 0 = as the taskbar, 1 = light, 2 = dark
 Gdiplus::Color WithAlpha(const Gdiplus::Color &c, BYTE a);
 Gdiplus::Color LevelColor(const Theme &t, int percent, bool charging);
 const wchar_t *KindGlyph(const std::string &kind); // Segoe MDL2 Assets glyph for a device kind
 
+// A back buffer to draw a window into. It is in ordinary memory, not a screen bitmap: GDI+ reads pixels back to
+// smooth edges, which is several times slower from video memory.
+HBITMAP CreateBackBuffer(int width, int height);
 void RoundRectPath(Gdiplus::GraphicsPath &p, const Gdiplus::RectF &r, float radius);
 void FillRound(Gdiplus::Graphics &g, const Gdiplus::RectF &r, float radius, const Gdiplus::Color &c);
 // Text is drawn by GDI, the way Windows draws its own interface text: glyphs snapped to the pixel grid and

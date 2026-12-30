@@ -3,27 +3,41 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
+#include <map>
+#include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Gdiplus;
 
 namespace draw {
 
+namespace {
+int g_themeMode = 0;
+}
+
+void SetThemeMode(int mode) { g_themeMode = mode; }
+
 Theme CurrentTheme()
 {
     DWORD light = 0, size = sizeof light;
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
                  L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    if (g_themeMode) light = g_themeMode == 1;
+    // Violet of our own; green, amber, red and blue only ever mean a battery state.
     if (light)
-        return {Color(255, 243, 244, 246), Color(255, 255, 255, 255), Color(255, 222, 225, 230),
-                Color(255, 21, 23, 26),    Color(255, 95, 102, 112),  Color(255, 227, 230, 234),
-                Color(255, 22, 163, 94),   Color(255, 204, 128, 0),   Color(255, 220, 53, 53),
-                Color(255, 0, 120, 212),   Color(255, 228, 231, 236)};
-    return {Color(255, 30, 31, 34),   Color(255, 42, 44, 49),    Color(255, 56, 59, 65),
-            Color(255, 242, 243, 245), Color(255, 160, 164, 171), Color(255, 60, 63, 69),
-            Color(255, 61, 214, 140),  Color(255, 245, 184, 61),  Color(255, 242, 95, 92),
-            Color(255, 76, 166, 255),  Color(255, 58, 61, 67)};
+        return {Color(255, 245, 243, 255), Color(255, 255, 255, 255), Color(255, 229, 223, 250),
+                Color(255, 28, 22, 64),    Color(255, 101, 94, 140),  Color(255, 232, 227, 248),
+                Color(255, 22, 163, 94),   Color(255, 204, 128, 0),   Color(255, 220, 53, 69),
+                Color(255, 0, 120, 212),   Color(255, 237, 233, 253), Color(255, 109, 74, 255),
+                Color(255, 184, 70, 224)};
+    return {Color(255, 21, 18, 41),    Color(255, 32, 28, 58),    Color(255, 49, 43, 85),
+            Color(255, 244, 242, 255), Color(255, 167, 160, 204), Color(255, 53, 47, 90),
+            Color(255, 61, 214, 140),  Color(255, 245, 184, 61),  Color(255, 255, 107, 122),
+            Color(255, 76, 166, 255),  Color(255, 45, 39, 80),    Color(255, 139, 108, 255),
+            Color(255, 214, 107, 255)};
 }
 
 Color WithAlpha(const Color &c, BYTE a) { return Color(a, c.GetR(), c.GetG(), c.GetB()); }
@@ -45,6 +59,18 @@ const wchar_t *KindGlyph(const std::string &kind)
     if (kind == "controller" || kind == "gamepad") return L"";
     if (kind == "speaker") return L"";
     return L"";
+}
+
+HBITMAP CreateBackBuffer(int width, int height)
+{
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = width;
+    bi.bmiHeader.biHeight = -height;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void *bits = nullptr;
+    return CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
 }
 
 void RoundRectPath(GraphicsPath &p, const RectF &r, float rad)
@@ -94,6 +120,61 @@ HFONT MakeFont(const Font &f)
 
 BYTE Ch(DWORD px, int shift) { return (BYTE)(px >> shift); }
 
+// Fonts are made once and kept: making one for every string is what made drawing slow. There are only a few
+// (face, size and weight), per screen scale.
+HFONT CachedFont(const Font &f)
+{
+    static std::map<std::tuple<std::wstring, long, int>, HFONT> fonts;
+    FontFamily family;
+    f.GetFamily(&family);
+    WCHAR name[LF_FACESIZE] = L"";
+    family.GetFamilyName(name);
+    HFONT &font = fonts[{name, std::lround(f.GetSize()), f.GetStyle()}];
+    if (!font) font = MakeFont(f);
+    return font;
+}
+
+// The work area for text that needs one. Kept between strings (drawing happens on the UI thread only).
+struct Scratch
+{
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr;
+    DWORD *px = nullptr;
+    int w = 0, h = 0;
+    std::vector<DWORD> under; // the pixels before the text was drawn
+
+    bool Fit(int width, int height)
+    {
+        if (!dc && !(dc = CreateCompatibleDC(nullptr))) return false;
+        if (bmp && width <= w && height <= h) return true;
+        const int nw = std::max(w, width), nh = std::max(h, height);
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = nw;
+        bi.bmiHeader.biHeight = -nh;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        void *raw = nullptr;
+        HBITMAP made = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &raw, nullptr, 0);
+        if (!made) return false;
+        SelectObject(dc, made);
+        if (bmp) DeleteObject(bmp);
+        bmp = made;
+        px = (DWORD *)raw;
+        w = nw;
+        h = nh;
+        return true;
+    }
+};
+Scratch g_scratch;
+
+UINT TextFlags(StringAlignment h, StringAlignment v, bool ellipsis)
+{
+    UINT flags = DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP | (ellipsis ? DT_END_ELLIPSIS : 0);
+    flags |= h == StringAlignmentCenter ? DT_CENTER : h == StringAlignmentFar ? DT_RIGHT : DT_LEFT;
+    return flags | (v == StringAlignmentCenter ? DT_VCENTER : v == StringAlignmentFar ? DT_BOTTOM : DT_TOP);
+}
+
 } // namespace
 
 LayeredTarget::LayeredTarget(void *b, int w, int h, COLORREF be, bool ct)
@@ -120,6 +201,22 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
     const long R = std::lround(r.X + r.Width + e[4]), B = std::lround(r.Y + r.Height + e[5]);
     const long pad = 2 + std::lround(f.GetSize() / 2);
 
+    // Opaque text on an ordinary bitmap needs no work area: GDI draws it straight onto the target.
+    if (!g_layer && c.GetA() == 255)
+    {
+        const HDC dc = g.GetHDC();
+        const HGDIOBJ oldFont = SelectObject(dc, CachedFont(f));
+        const int oldMode = SetBkMode(dc, TRANSPARENT);
+        const COLORREF oldColor = SetTextColor(dc, RGB(c.GetR(), c.GetG(), c.GetB()));
+        RECT box{L, T, R, B};
+        DrawTextW(dc, s.c_str(), (int)s.size(), &box, TextFlags(h, v, ellipsis));
+        SetTextColor(dc, oldColor);
+        SetBkMode(dc, oldMode);
+        SelectObject(dc, oldFont);
+        g.ReleaseHDC(dc);
+        return;
+    }
+
     HDC target = nullptr;
     long W, H;
     if (g_layer)
@@ -144,24 +241,14 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
         return;
     }
 
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = bw;
-    bi.bmiHeader.biHeight = -bh;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void *raw = nullptr;
-    HDC dc = CreateCompatibleDC(target);
-    HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &raw, nullptr, 0);
-    if (!dib)
+    if (!g_scratch.Fit(bw, bh))
     {
-        DeleteDC(dc);
         if (target) g.ReleaseHDC(target);
         return;
     }
-    HGDIOBJ oldBmp = SelectObject(dc, dib);
-    DWORD *px = (DWORD *)raw;
-    const size_t n = (size_t)bw * bh;
+    const HDC dc = g_scratch.dc;
+    DWORD *px = g_scratch.px;
+    const int stride = g_scratch.w;
 
     // What the text goes on: the target's pixels (in a layered buffer, over what shows through).
     const BYTE kr = GetRValue(g_layer ? g_layer->behind : 0), kg = GetGValue(g_layer ? g_layer->behind : 0),
@@ -173,7 +260,7 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
             {
                 DWORD d = g_layer->bits[(y0 + y) * W + x0 + x];
                 int ia = 255 - Ch(d, 24);
-                px[y * bw + x] = (DWORD)(Ch(d, 16) + kr * ia / 255) << 16 | (DWORD)(Ch(d, 8) + kg * ia / 255) << 8 |
+                px[y * stride + x] = (DWORD)(Ch(d, 16) + kr * ia / 255) << 16 | (DWORD)(Ch(d, 8) + kg * ia / 255) << 8 |
                                  (DWORD)(Ch(d, 0) + kb * ia / 255);
             }
     }
@@ -183,31 +270,30 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
         BitBlt(dc, 0, 0, bw, bh, target, x0, y0, SRCCOPY);
     }
     GdiFlush();
-    std::vector<DWORD> under(px, px + n);
+    std::vector<DWORD> &under = g_scratch.under;
+    under.resize((size_t)bw * bh);
+    for (int y = 0; y < bh; ++y) memcpy(&under[(size_t)y * bw], px + (size_t)y * stride, (size_t)bw * 4);
 
-    HFONT font = MakeFont(f);
-    HGDIOBJ oldFont = SelectObject(dc, font);
+    HGDIOBJ oldFont = SelectObject(dc, CachedFont(f));
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(c.GetR(), c.GetG(), c.GetB()));
-    UINT flags = DT_SINGLELINE | DT_NOPREFIX | DT_NOCLIP | (ellipsis ? DT_END_ELLIPSIS : 0);
-    flags |= h == StringAlignmentCenter ? DT_CENTER : h == StringAlignmentFar ? DT_RIGHT : DT_LEFT;
-    flags |= v == StringAlignmentCenter ? DT_VCENTER : v == StringAlignmentFar ? DT_BOTTOM : DT_TOP;
     RECT box{L - x0, T - y0, R - x0, B - y0};
-    DrawTextW(dc, s.c_str(), (int)s.size(), &box, flags);
+    DrawTextW(dc, s.c_str(), (int)s.size(), &box, TextFlags(h, v, ellipsis));
     GdiFlush();
     SelectObject(dc, oldFont);
-    DeleteObject(font);
 
     // A translucent color: mix the drawn text with what was under it.
     const int a = c.GetA();
     if (a < 255)
-        for (size_t i = 0; i < n; ++i)
-        {
-            DWORD p = px[i], u = under[i];
-            if (p == u) continue;
-            auto mix = [&](int sh) { return (DWORD)((Ch(u, sh) * (255 - a) + Ch(p, sh) * a) / 255) << sh; };
-            px[i] = mix(16) | mix(8) | mix(0);
-        }
+        for (int y = 0; y < bh; ++y)
+            for (int x = 0; x < bw; ++x)
+            {
+                DWORD &p = px[y * stride + x];
+                const DWORD u = under[y * bw + x];
+                if (p == u) continue;
+                auto mix = [&](int sh) { return (DWORD)((Ch(u, sh) * (255 - a) + Ch(p, sh) * a) / 255) << sh; };
+                p = mix(16) | mix(8) | mix(0);
+            }
 
     if (g_layer)
     {
@@ -217,7 +303,7 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < bw; ++x)
             {
-                const DWORD p = px[y * bw + x] & 0xFFFFFF, u = under[y * bw + x] & 0xFFFFFF;
+                const DWORD p = px[y * stride + x] & 0xFFFFFF, u = under[y * bw + x] & 0xFFFFFF;
                 if (p == u) continue;
                 DWORD &d = g_layer->bits[(y0 + y) * W + x0 + x];
                 const int da = Ch(d, 24);
@@ -254,20 +340,15 @@ void Text(Graphics &g, const std::wstring &s, const Font &f, const Color &c, con
         BitBlt(target, x0, y0, bw, bh, dc, 0, 0, SRCCOPY);
         g.ReleaseHDC(target);
     }
-    SelectObject(dc, oldBmp);
-    DeleteObject(dib);
-    DeleteDC(dc);
 }
 
 float TextWidth(Graphics &, const std::wstring &s, const Font &f)
 {
     HDC dc = CreateCompatibleDC(nullptr);
-    HFONT font = MakeFont(f);
-    HGDIOBJ old = SelectObject(dc, font);
+    HGDIOBJ old = SelectObject(dc, CachedFont(f));
     SIZE size{};
     GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &size);
     SelectObject(dc, old);
-    DeleteObject(font);
     DeleteDC(dc);
     return (float)size.cx;
 }

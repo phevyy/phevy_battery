@@ -22,14 +22,14 @@ for /f "tokens=1-3 delims=." %%a in ("%APP_VERSION%") do set "V_MAJOR=%%a" & set
 )
 
 if /i "%~1"=="test" (
-    g++ %CXXFLAGS% -O1 -static tests\test_main.cpp src\simulate.cpp src\analytics.cpp src\json.cpp src\source.cpp src\history.cpp src\text.cpp src\log.cpp src\update.cpp -Ibuild -o build\tests.exe -lwinhttp -lbcrypt || exit /b 1
+    g++ %CXXFLAGS% -O1 -static tests\test_main.cpp src\simulate.cpp src\analytics.cpp src\json.cpp src\source.cpp src\history.cpp src\text.cpp src\log.cpp src\update.cpp src\report.cpp -Ibuild -o build\tests.exe -lwinhttp -lbcrypt -lcfgmgr32 -ladvapi32 || exit /b 1
     build\tests.exe
     exit /b %errorlevel%
 )
 
 windres -i res\app.rc -o build\app_res.o --include-dir res --include-dir build || exit /b 1
 g++ %CXXFLAGS% -Ibuild -Os -municode -mwindows -static -s -ffunction-sections -fdata-sections -Wl,--gc-sections ^
-    src\main.cpp src\panel.cpp src\taskbar.cpp src\widget.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\update.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp ^
+    src\main.cpp src\panel.cpp src\taskbar.cpp src\widget.cpp src\hovercard.cpp src\draw.cpp src\log.cpp src\bluetooth.cpp src\settings.cpp src\update.cpp src\history.cpp src\analytics.cpp src\source.cpp src\json.cpp src\text.cpp src\simulate.cpp src\report.cpp src\menu.cpp ^
     build\app_res.o -o PhevyBattery.exe ^
-    -lgdiplus -lshcore -lshell32 -lole32 -luser32 -lgdi32 -ladvapi32 -ldwmapi -lcomctl32 -lcfgmgr32 -lwinhttp -lbcrypt || exit /b 1
+    -lgdiplus -lshcore -lshell32 -lole32 -luser32 -lgdi32 -ladvapi32 -ldwmapi -lmsimg32 -lcomctl32 -lcfgmgr32 -lwinhttp -lbcrypt || exit /b 1
 echo Built PhevyBattery.exe %APP_VERSION%

@@ -27,11 +27,23 @@ How many hours a full charge gives today, compared with the first days.
 </td>
 <td width="33%" align="center" valign="top">
 <h3>🍃<br>Light</h3>
-~390 KB, ~2–4 MB of memory, no work while the PC sleeps.
+~540 KB, ~2–4 MB of memory, no work while the PC sleeps.
 </td>
 </tr>
 </table>
 
+</div>
+
+## Screenshots
+
+<div align="center">
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/panel_en.png" alt="panel" width="330"><br><sub>The panel: every device at a glance</sub></td>
+<td align="center" valign="top"><img src="docs/menu_en.png" alt="menu" width="260"><br><sub>The menu: levels and commands</sub></td>
+</tr>
+</table>
+<img src="docs/devices_en.png" alt="settings: devices" width="720"><br><sub>Settings: your own name, alerts and level for each device</sub>
 </div>
 
 ## Features
@@ -39,7 +51,7 @@ How many hours a full charge gives today, compared with the first days.
 - 📌 **Taskbar widget:** an icon, the percentage and a thin level bar per device, left of the clock (amber at
   40%, red at 20%, blue with ⚡ while charging). Click for the panel, right-click for the menu. On
   Windows 10 the task list is narrowed so app buttons never slide under the widget, and restored on exit.
-  If BatteryHub's own widget is there too, it sits to its left.
+  If BatteryHub's own widget is there too, it sits to its left. Tested on Windows 10; not yet on Windows 11.
 - 🎨 **Four widget styles**, chosen in Settings > Appearance with a live preview: Classic (percentage with a
   level bar), Compact (colored percentage), Ring (a ring that fills up) and Battery (a small battery). An
   optional badge on each icon shows how the device is connected (Bluetooth or USB receiver).
@@ -61,25 +73,27 @@ How many hours a full charge gives today, compared with the first days.
   first learned ("Battery health 89% · full charge ≈ 41 h · 15 cycles"). Needs 4 full discharges.
 - 🔔 **Smart notifications:** "Mouse battery is low · about 50 min of use left", "Headset is fully charged",
   and optional **battery care** (a reminder at 80%).
+- 📋 **Menu:** a right-click on the tray icon or the widget shows the connected devices' levels above the
+  commands.
 - 📊 **Panel:** level, prediction, health and a 48-hour chart for every device.
-- ⚙️ **Settings** (tray menu > Settings… or ⚙ in the panel): language, start with Windows, notifications,
-  taskbar widget, percent style (`50%` / `%50`), which devices appear on the taskbar, low battery
-  threshold, remaining-time alert, battery care and the read interval for dongle devices. Changes apply
-  right away; settings live under `HKCU\Software\PhevyBattery`.
+- ⚙️ **Settings** (tray menu > Settings or ⚙ in the panel), in five pages with keyboard support:
+  *General* (language, start with Windows, updates, read interval), *Appearance* (widget style with a live
+  preview, tray icon as a ring or a number, light/dark theme, percent style), *Devices* (your own name per
+  device, show on the taskbar, mute, own low-battery level), *Notifications* (each kind, sound, repeat, a
+  test button) and *About* (help and reset). Changes apply right away; settings live under
+  `HKCU\Software\PhevyBattery`.
+
+  <p align="center"><img src="docs/appearance_en.png" alt="settings: appearance" width="640"></p>
 - 🔄 **Automatic updates:** once a day the app asks GitHub Releases for the latest version and offers to
   update; the installer is downloaded, checked against the SHA-256 GitHub publishes for it, and installs
   quietly, keeping your settings. Can be turned off in the settings.
 - 🌍 **English and Turkish interface:** follows the Windows display language by default; can be changed in
   the settings.
+- 🛡️ **Steady readings:** a sudden jump of the level without charging is shown only after a second read
+  confirms it.
+- 🔍 **Device missing?** The tray menu writes a report (USB and HID ids, no serial numbers or Bluetooth
+  addresses) to attach to a GitHub issue. Nothing is sent automatically.
 - 🌓 Light/dark theme and high DPI support.
-
-<details>
-<summary><b>Screenshot of the panel</b></summary>
-<br>
-
-<p align="center"><img src="docs/panel_en.png" alt="panel" width="400"></p>
-
-</details>
 
 ## How the predictions work
 
@@ -132,7 +146,7 @@ Staying out of the way is a core goal:
 
 | | |
 |---|---|
-| Size | ~390 KB (without the engine) |
+| Size | ~540 KB (without the engine) |
 | Memory | ~2–4 MB |
 | Bluetooth headsets | Read from Windows: ~2 ms, no radio traffic; every minute and right when they connect |
 | Dongle devices | The engine runs for a few seconds every 5 minutes (configurable): ~0.1 s of CPU, the rest is waiting |
@@ -176,6 +190,8 @@ drivers are written only from standards (Bluetooth, HID) and manufacturers' offi
 | `src/bluetooth.*` | Our Bluetooth battery reader (Hands-Free headsets) |
 | `src/settings.*` | Settings storage and the settings window |
 | `src/panel.*` | Pop-up panel (GDI+) |
+| `src/menu.*` | Tray and widget menu |
+| `src/report.*` | "My device is missing" report |
 | `src/taskbar.*` | Taskbar widget (placement on the taskbar) |
 | `src/widget.*` | How devices are drawn: the four styles and the badge (shared by the taskbar and the preview) |
 | `src/hovercard.*` | Device card shown when hovering the widget |
@@ -232,6 +248,7 @@ instead. Turn the daily check off in Settings > General.
 PhevyBattery.exe            runs in the tray
 PhevyBattery.exe --show     opens the panel at start
 PhevyBattery.exe --demo     simulated devices (screenshots, design work)
+PhevyBattery.exe --report   writes the missing-device report and exits
 PhevyBattery.exe --log      diagnostics log: %LOCALAPPDATA%\PhevyBattery\debug.log
 ```
 
@@ -249,6 +266,8 @@ BatteryHub, shipped in `engine\`, is not covered by it and keeps its own license
 - [x] Settings window
 - [x] Installer
 - [x] English interface
+- [ ] Test the taskbar widget on Windows 11
+- [ ] winget package and code signing
 - [ ] GATT Battery Service for Bluetooth LE devices
 - [ ] Our own drivers for popular dongle mice (from official/independent documentation)
 - [ ] Battery health report: monthly capacity chart
@@ -278,11 +297,23 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 </td>
 <td width="33%" align="center" valign="top">
 <h3>🍃<br>Hafif</h3>
-~390 KB, ~2–4 MB bellek, PC uyurken hiç çalışmaz.
+~540 KB, ~2–4 MB bellek, PC uyurken hiç çalışmaz.
 </td>
 </tr>
 </table>
 
+</div>
+
+## Ekran görüntüleri
+
+<div align="center">
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/panel.png" alt="panel" width="330"><br><sub>Panel: bütün cihazlar tek bakışta</sub></td>
+<td align="center" valign="top"><img src="docs/menu.png" alt="menü" width="260"><br><sub>Menü: pil seviyeleri ve komutlar</sub></td>
+</tr>
+</table>
+<img src="docs/devices.png" alt="ayarlar: cihazlar" width="720"><br><sub>Ayarlar: her cihaza kendi adı, bildirimi ve eşiği</sub>
 </div>
 
 ## Özellikler
@@ -290,7 +321,7 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 - 📌 **Görev çubuğu widget'ı:** saatin solunda her cihaz için ikon, yüzde ve altında ince bir pil çubuğu
   (%40'ta turuncu, %20'de kırmızı, şarjda mavi ve ⚡). Tıklayınca panel açılır, sağ tıklayınca menü gelir.
   Windows 10'da uygulama düğmeleri widget'ın altına girmesin diye görev listesi daraltılır, çıkışta eski
-  hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir.
+  hâline döner. BatteryHub'ın widget'ı da açıksa onun soluna yerleşir. Windows 10'da denendi; Windows 11'de henüz denenmedi.
 - 🎨 **Dört widget stili**, Ayarlar > Görünüm'de canlı önizlemeyle seçilir: Klasik (yüzde ve altında çubuk),
   Kompakt (renkli yüzde), Halka (dolan halka) ve Pil (dolan küçük pil). İsteğe bağlı rozet, her ikonun
   köşesinde cihazın nasıl bağlı olduğunu gösterir (Bluetooth ya da USB alıcı).
@@ -312,24 +343,26 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
   karşılaştırılır ("Pil sağlığı %89 · tam şarj ≈ 41 sa · 15 döngü"). Hesap için 4 tam boşalma gerekir.
 - 🔔 **Akıllı bildirimler:** "Mouse'un pili azalıyor, tahminen ≈ 50 dk kaldı", "Kulaklık doldu" ve isteğe
   bağlı **pil koruma** (%80'de hatırlatma).
+- 📋 **Menü:** tepsi simgesine ya da widget'a sağ tıklayınca komutların üstünde bağlı cihazların pil
+  seviyeleri görünür.
 - 📊 **Panel:** her cihaz için seviye, tahmin, sağlık ve 48 saatlik grafik.
-- ⚙️ **Ayarlar** (tepsi menüsü > Ayarlar… ya da paneldeki ⚙): dil, Windows ile başlatma, bildirimler,
-  görev çubuğu widget'ı, yüzde biçimi (`%50` / `50%`), görev çubuğunda hangi cihazların görüneceği,
-  düşük pil eşiği, kalan süre uyarısı, pil koruma ve dongle'lı cihazlar için okuma aralığı. Değişiklikler
-  anında uygulanır; ayarlar `HKCU\Software\PhevyBattery` altında tutulur.
+- ⚙️ **Ayarlar** (tepsi menüsü > Ayarlar ya da paneldeki ⚙), klavyeyle de kullanılabilen beş sayfa:
+  *Genel* (dil, Windows ile başlatma, güncellemeler, okuma aralığı), *Görünüm* (canlı önizlemeli widget
+  stili, halka ya da sayı olarak tepsi simgesi, açık/koyu tema, yüzde biçimi), *Cihazlar* (her cihaza kendi
+  adın, görev çubuğunda gösterme, susturma, cihaza özel düşük pil eşiği), *Bildirimler* (her tür ayrı, ses,
+  tekrar, deneme düğmesi) ve *Hakkında* (yardım ve sıfırlama). Değişiklikler anında uygulanır; ayarlar
+  `HKCU\Software\PhevyBattery` altında tutulur.
+
+  <p align="center"><img src="docs/appearance.png" alt="ayarlar: görünüm" width="640"></p>
 - 🔄 **Otomatik güncelleme:** uygulama günde bir kez GitHub Releases'a son sürümü sorar ve güncellemeyi
   önerir; kurulum dosyası indirilir, GitHub'ın yayımladığı SHA-256 özetiyle doğrulanır ve ayarlar korunarak
   sessizce kurulur. Ayarlardan kapatılabilir.
 - 🌍 **Türkçe ve İngilizce arayüz:** varsayılan olarak Windows'un diline uyar; ayarlardan değiştirilebilir.
+- 🛡️ **Kararlı okuma:** şarj olmadan seviyede ani bir sıçrama olursa, ikinci bir okuma doğrulamadan
+  gösterilmez.
+- 🔍 **Cihazın görünmüyor mu?** Tepsi menüsü, GitHub'daki kayda eklenebilecek bir rapor yazar (USB ve HID
+  kimlikleri; seri numarası ya da Bluetooth adresi yok). Hiçbir şey kendiliğinden gönderilmez.
 - 🌓 Açık/koyu tema ve yüksek DPI desteği.
-
-<details>
-<summary><b>Panelin ekran görüntüsü</b></summary>
-<br>
-
-<p align="center"><img src="docs/panel.png" alt="panel" width="400"></p>
-
-</details>
 
 ## Tahminler nasıl çalışıyor
 
@@ -383,7 +416,7 @@ Uygulamanın bilgisayarı yavaşlatmaması temel hedef:
 
 | | |
 |---|---|
-| Dosya boyutu | ~390 KB (motor hariç) |
+| Dosya boyutu | ~540 KB (motor hariç) |
 | Bellek | ~2–4 MB |
 | Bluetooth kulaklıklar | Windows'tan okunur: ~2 ms, radyo trafiği yok; dakikada bir ve bağlanınca hemen |
 | Dongle'lı cihazlar | Motor 5 dakikada bir (ayarlanabilir) birkaç saniye çalışır; ~0,1 sn CPU, gerisi bekleme |
@@ -426,6 +459,8 @@ sürücülerimiz yalnızca standartlardan (Bluetooth, HID) ve üreticilerin resm
 | `src/bluetooth.*` | Kendi Bluetooth pil okuyucumuz (Hands-Free kulaklıklar) |
 | `src/settings.*` | Ayarların saklanması ve ayarlar penceresi |
 | `src/panel.*` | Açılır panel (GDI+) |
+| `src/menu.*` | Tepsi ve widget menüsü |
+| `src/report.*` | "Cihazım görünmüyor" raporu |
 | `src/taskbar.*` | Görev çubuğu widget'ı (görev çubuğuna yerleşim) |
 | `src/widget.*` | Cihazların çizimi: dört stil ve rozet (görev çubuğu ve önizleme aynı kodu kullanır) |
 | `src/hovercard.*` | Widget üzerine gelince açılan cihaz kartı |
@@ -483,6 +518,7 @@ sayfasını açar. Günlük kontrol Ayarlar > Genel'den kapatılabilir.
 PhevyBattery.exe            tepside çalışır
 PhevyBattery.exe --show     açılışta paneli gösterir
 PhevyBattery.exe --demo     sentetik verilerle demo (ekran görüntüsü, tasarım)
+PhevyBattery.exe --report   eksik cihaz raporunu yazar ve çıkar
 PhevyBattery.exe --log      tanılama günlüğü: %LOCALAPPDATA%\PhevyBattery\debug.log
 ```
 
@@ -500,6 +536,8 @@ Phevy Battery'nin kendi kodu [MIT Lisansı](LICENSE) ile lisanslanmıştır.
 - [x] Ayarlar penceresi
 - [x] Kurulum programı
 - [x] İngilizce arayüz
+- [ ] Görev çubuğu widget'ını Windows 11'de denemek
+- [ ] winget paketi ve kod imzalama
 - [ ] Bluetooth LE cihazlar için GATT Battery Service
 - [ ] Popüler dongle'lı mouse'lar için kendi sürücülerimiz (resmi/bağımsız dokümanlardan)
 - [ ] Pil sağlığı raporu: aylık kapasite grafiği
