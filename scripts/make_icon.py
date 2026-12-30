@@ -1,85 +1,53 @@
-"""Draws res/app.ico (a rounded green battery with a bolt) at 16-256 px. Standard library only.
+"""Draws the logo: a "P" whose bowl is a ring battery gauge, three quarters charged.
+
+Writes res/app.ico (16-256 px) and docs/logo.png. Needs Pillow (pip install pillow);
+the generated files are committed, so building the app does not.
 
     python scripts/make_icon.py
 """
+import math
 import os
-import struct
-import zlib
+
+from PIL import Image, ImageDraw
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+TILE = (30, 31, 35)
+TRACK = (66, 69, 78)
+GREEN = (61, 214, 140)
+WHITE = (244, 246, 248)
 
 
 def render(size):
-    ss = 4  # supersampling
-    n = size * ss
-    px = [[(0, 0, 0, 0)] * size for _ in range(size)]
+    n = 1024
+    small = size <= 24  # thicker strokes, or the ring disappears
+    w = 150 if small else 112  # stroke width
+    r = 205                    # ring radius (to the middle of the stroke)
+    x, cy = 512 - r // 2 - 66, 400
+    cx = x + r
+    top, bottom = cy - r - w / 2, 896
 
-    def inside_round_rect(x, y, x0, y0, x1, y1, r):
-        if x < x0 or x > x1 or y < y0 or y > y1:
-            return False
-        cx = min(max(x, x0 + r), x1 - r)
-        cy = min(max(y, y0 + r), y1 - r)
-        return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((0, 0, n - 1, n - 1), 230, fill=TILE)
 
-    def in_bolt(x, y):
-        # bolt polygon in unit coordinates of the body
-        poly = [(0.56, 0.18), (0.30, 0.55), (0.47, 0.55), (0.40, 0.84), (0.68, 0.43), (0.51, 0.43), (0.60, 0.18)]
-        inside = False
-        j = len(poly) - 1
-        for i in range(len(poly)):
-            xi, yi = poly[i]
-            xj, yj = poly[j]
-            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
-                inside = not inside
-            j = i
-        return inside
+    box = (cx - r - w / 2, cy - r - w / 2, cx + r + w / 2, cy + r + w / 2)
+    d.ellipse(box, outline=TRACK, width=w)
+    d.arc(box, 180, 90, fill=GREEN, width=w)  # clockwise from the stem
+    # round cap where the charge ends (bottom of the ring)
+    d.ellipse((cx - w / 2, cy + r - w / 2, cx + w / 2, cy + r + w / 2), fill=GREEN)
+    d.rounded_rectangle((x - w / 2, top, x + w / 2, bottom), w / 2, fill=WHITE)
 
-    body = (0.06, 0.22, 0.86, 0.78)
-    for py in range(size):
-        for pxl in range(size):
-            acc = [0, 0, 0, 0]
-            for sy in range(ss):
-                for sx in range(ss):
-                    x = (pxl * ss + sx + 0.5) / n
-                    y = (py * ss + sy + 0.5) / n
-                    c = None
-                    if inside_round_rect(x, y, 0.87, 0.40, 0.96, 0.60, 0.03):
-                        c = (40, 200, 120)
-                    if inside_round_rect(x, y, *body, 0.12):
-                        c = (40, 200, 120)
-                        bx = (x - body[0]) / (body[2] - body[0])
-                        by = (y - body[1]) / (body[3] - body[1])
-                        if in_bolt(bx, by):
-                            c = (255, 255, 255)
-                    if c:
-                        acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; acc[3] += 255
-            cnt = ss * ss
-            a = acc[3] // cnt
-            if a:
-                k = acc[3] // 255
-                px[py][pxl] = (acc[0] // k, acc[1] // k, acc[2] // k, a)
-    return px
-
-
-def png(size, px):
-    raw = b"".join(b"\x00" + b"".join(struct.pack("BBBB", *p) for p in row) for row in px)
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
-            chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    return im.resize((size, size), Image.LANCZOS)
 
 
 def main():
     sizes = [16, 20, 24, 32, 48, 64, 256]
-    images = [png(s, render(s)) for s in sizes]
-    out = struct.pack("<HHH", 0, 1, len(sizes))
-    offset = 6 + 16 * len(sizes)
-    for s, img in zip(sizes, images):
-        out += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(img), offset)
-        offset += len(img)
-    out += b"".join(images)
-    path = os.path.join(os.path.dirname(__file__), "..", "res", "app.ico")
-    with open(path, "wb") as f:
-        f.write(out)
-    print("wrote", os.path.normpath(path))
+    images = [render(s) for s in sizes]
+    ico = os.path.join(ROOT, "res", "app.ico")
+    images[-1].save(ico, sizes=[(s, s) for s in sizes], append_images=images[:-1])
+    logo = os.path.join(ROOT, "docs", "logo.png")
+    render(512).save(logo)
+    print("wrote", os.path.normpath(ico), "and", os.path.normpath(logo))
 
 
 if __name__ == "__main__":
