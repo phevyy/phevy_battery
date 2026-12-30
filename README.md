@@ -2,6 +2,8 @@
 
 <div align="center">
 
+<h1>Phevy Battery: wireless mouse and headset battery level on the Windows taskbar</h1>
+
 <img src="docs/banner_en.png" alt="Phevy Battery: battery level, remaining time and health of your wireless mouse and headset on the Windows taskbar" width="800">
 
 <a href="#english"><img src="https://img.shields.io/badge/English-3DD68C?style=for-the-badge" alt="English"></a>
@@ -94,6 +96,28 @@ How many hours a full charge gives today, compared with the first days.
 - 🔍 **Device missing?** The tray menu writes a report (USB and HID ids, no serial numbers or Bluetooth
   addresses) to attach to a GitHub issue. Nothing is sent automatically.
 - 🌓 Light/dark theme and high DPI support.
+
+## Supported devices
+
+Wireless **mice, headsets, keyboards and game controllers**, on a 2.4 GHz USB dongle or Bluetooth,
+including models from **Logitech** (Lightspeed, Unifying, Bolt), **Razer**, **SteelSeries** (Arctis,
+Aerox), **Corsair** and **HyperX**. Not every model of a brand works: check the
+[supported device list](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.4/README.md#supported-devices)
+of the bundled engine.
+
+## FAQ
+
+**How do I see my wireless mouse battery percentage on Windows?**
+Install Phevy Battery. The percentage appears on the taskbar, next to the clock.
+
+**Do I need Logitech G HUB, Razer Synapse or SteelSeries GG?**
+No. The bundled engine reads supported devices itself.
+
+**How do I check my Bluetooth headset battery on Windows 10?**
+Pair it as usual. Phevy Battery shows the level that the headset reports to Windows (Hands-Free profile).
+
+**Is it free?**
+Yes, and open source.
 
 ## How the predictions work
 
@@ -278,6 +302,8 @@ BatteryHub, shipped in `engine\`, is not covered by it and keeps its own license
 
 <div align="center">
 
+<h1>Phevy Battery: kablosuz mouse ve kulaklık pil seviyesi Windows görev çubuğunda</h1>
+
 <img src="docs/banner_tr.png" alt="Phevy Battery: kablosuz mouse ve kulaklığının pili, kalan süresi ve sağlığı Windows görev çubuğunda" width="800">
 
 <a href="#english"><img src="https://img.shields.io/badge/English-3DD68C?style=for-the-badge" alt="English"></a>
@@ -363,6 +389,29 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 - 🔍 **Cihazın görünmüyor mu?** Tepsi menüsü, GitHub'daki kayda eklenebilecek bir rapor yazar (USB ve HID
   kimlikleri; seri numarası ya da Bluetooth adresi yok). Hiçbir şey kendiliğinden gönderilmez.
 - 🌓 Açık/koyu tema ve yüksek DPI desteği.
+
+## Desteklenen cihazlar
+
+2.4 GHz USB alıcıyla ya da Bluetooth ile bağlanan kablosuz **mouse, kulaklık, klavye ve oyun kolları**;
+**Logitech** (Lightspeed, Unifying, Bolt), **Razer**, **SteelSeries** (Arctis, Aerox), **Corsair** ve
+**HyperX** modelleri dahil. Bir markanın her modeli çalışmaz: birlikte gelen motorun
+[desteklenen cihaz listesine](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.4/README.md#supported-devices)
+bakın.
+
+## Sık sorulan sorular
+
+**Kablosuz mouse'umun şarjı yüzde kaç, Windows'ta nasıl görürüm?**
+Phevy Battery'yi kurun. Pil yüzdesi görev çubuğunda, saatin yanında görünür.
+
+**Logitech G HUB, Razer Synapse ya da SteelSeries GG gerekli mi?**
+Hayır. Birlikte gelen motor desteklenen cihazları kendisi okur.
+
+**Windows 10'da Bluetooth kulaklık şarjı nasıl görülür?**
+Kulaklığı her zamanki gibi eşleştirin. Phevy Battery, kulaklığın Windows'a bildirdiği seviyeyi
+(Hands-Free profili) gösterir.
+
+**Ücretsiz mi?**
+Evet, açık kaynak.
 
 ## Tahminler nasıl çalışıyor
 
