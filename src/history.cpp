@@ -236,7 +236,10 @@ bool Store::Record(const std::vector<DeviceReading> &devs, int64_t now, bool com
         Sample s = d.samples.back();
         s.t = now;
         s.charging = false;
-        if (now - d.lastSeen <= kAsleepGraceSec)
+        // A Bluetooth headset that drops out of the list is gone (Bluetooth off), not asleep: a sleeping one
+        // stays listed by Windows as not connected.
+        const bool btHeadset = d.info.kind == "headset" && kv.first.rfind("bt:", 0) == 0;
+        if (!btHeadset && now - d.lastSeen <= kAsleepGraceSec)
         {
             // Probably asleep: keep the last level on screen (dimmed), but not as active time.
             Log("history: %s missing from a complete poll -> asleep (last seen %llds ago)", kv.first.c_str(),
@@ -250,12 +253,43 @@ bool Store::Record(const std::vector<DeviceReading> &devs, int64_t now, bool com
         {
             Log("history: %s missing for %llds -> disconnected", kv.first.c_str(), (long long)(now - d.lastSeen));
             d.info.connected = false;
+            d.info.asleep = false;
             s.connected = false;
+            s.asleep = false;
             Append(d, s, true);
         }
     }
     if (indexChanged) SaveIndex();
     return wantConfirm;
+}
+
+void Store::Disconnect(const std::string &key, int64_t now)
+{
+    auto it = devices_.find(key);
+    if (it == devices_.end()) return;
+    Device &d = it->second;
+    if (!d.info.connected || d.samples.empty()) return;
+    d.info.connected = d.info.asleep = d.doubt = false;
+    Sample s = d.samples.back();
+    s.t = now;
+    s.charging = s.connected = s.asleep = false;
+    Append(d, s, true);
+}
+
+void Store::Reconnect(const std::string &key, int64_t now)
+{
+    auto it = devices_.find(key);
+    if (it == devices_.end()) return;
+    Device &d = it->second;
+    if ((d.info.connected && !d.info.asleep) || d.samples.empty()) return;
+    d.info.connected = true;
+    d.info.asleep = d.doubt = false;
+    d.lastSeen = now;
+    Sample s = d.samples.back();
+    s.t = now;
+    s.connected = true;
+    s.charging = s.asleep = false;
+    Append(d, s, true);
 }
 
 void Store::MarkAll(int64_t now)

@@ -22,7 +22,11 @@ const wchar_t *Glyph(const std::string &kind)
     return L"";
 }
 
-std::wstring Label(const Item &it) { return it.percent >= 0 ? FormatPercent(it.percent) : L"?"; }
+std::wstring Label(const Item &it)
+{
+    if (it.off) return L"\u2013";
+    return it.percent >= 0 ? FormatPercent(it.percent) : L"?";
+}
 
 // Item geometry in DIPs.
 constexpr float kPad = 5, kIcon = 16, kGap = 5, kBolt = 13, kSpacing = 2;
@@ -154,7 +158,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
     for (size_t i = 0; i < items.size() && i < layout.spans.size(); ++i)
     {
         const Item &it = items[i];
-        const BYTE a = it.asleep ? 130 : 255;
+        const BYTE a = it.off ? 90 : it.asleep ? 130 : 255;
         const Color fg = Alpha(p.fg, a), level = Alpha(LevelColor(it, p), a);
         float x = layout.spans[i].first + S(kPad);
 
@@ -221,7 +225,7 @@ void Draw(Graphics &g, const std::vector<Item> &items, const Look &look, const L
                 arc.SetEndCap(LineCapRound);
                 g.DrawArc(&arc, ring, -90, 360.0f * std::min(it.percent, 100) / 100.0f);
             }
-            std::wstring n = it.percent >= 0 ? std::to_wstring(it.percent) : L"?";
+            std::wstring n = it.off ? L"\u2013" : it.percent >= 0 ? std::to_wstring(it.percent) : L"?";
             Centered(g, n.c_str(), ringNum, fg, ring);
             break;
         }

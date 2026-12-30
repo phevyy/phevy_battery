@@ -31,6 +31,7 @@ const wchar_t kRunValue[] = L"PhevyBattery";
 const wchar_t kNamesKey[] = L"Software\\PhevyBattery\\Names";
 const wchar_t kMutedKey[] = L"Software\\PhevyBattery\\Muted";
 const wchar_t kLowKey[] = L"Software\\PhevyBattery\\LowPercent";
+const wchar_t kPinKey[] = L"Software\\PhevyBattery\\Pinned";
 
 const int kMinuteSteps[] = {15, 30, 45, 60, 90, 120, 180};
 const int kPollChoices[] = {2, 5, 10, 15};
@@ -163,6 +164,8 @@ void SetDeviceName(const std::string &key, const std::wstring &name)
                         (DWORD)((name.size() + 1) * sizeof(wchar_t)));
 }
 
+bool Pinned(const std::string &key) { return DeviceDw(kPinKey, key) != 0; }
+void SetPinned(const std::string &key, bool pinned) { SetDeviceDw(kPinKey, key, pinned); }
 bool Muted(const std::string &key) { return DeviceDw(kMutedKey, key) != 0; }
 void SetMuted(const std::string &key, bool muted) { SetDeviceDw(kMutedKey, key, muted); }
 int DeviceLowPercent(const std::string &key) { return std::min((int)DeviceDw(kLowKey, key), 50); }
@@ -208,6 +211,7 @@ enum Act
     kActExpand,     // the rest: arg = index in g_devices (the low stepper: index * 2 + up)
     kActShow,
     kActMute,
+    kActPin,
     kActDevLow,
     kActName,       // the name box
 };
@@ -600,7 +604,7 @@ float PageDevices(Graphics &g, const Theme &t, const Fonts &f, const Values &v, 
         const Device &d = g_devices[i];
         const bool open = d.key == g_expanded;
         const int arg = (int)i;
-        const float h = S(headH) + (open ? S(4 * optH) : 0);
+        const float h = S(headH) + (open ? S(5 * optH) : 0);
         CardBack(g, t, RectF(x, y, w, h));
         if (IsHover(kActExpand, arg)) FillRound(g, RectF(x + 2, y + 2, w - 4, S(headH) - 4), S(8), WithAlpha(t.hover, 110));
         Ctx c{g, t, f, x + S(16), w - S(32)};
@@ -615,6 +619,7 @@ float PageDevices(Graphics &g, const Theme &t, const Fonts &f, const Values &v, 
                              (d.connected ? tx(L"bağlı", L"connected")
                                           : tx(L"son görülme ", L"last seen ") + FormatAgo(g_now - d.lastSeen));
         if (HiddenOnTaskbar(d.key)) state += tx(L" · gizli", L" · hidden");
+        if (Pinned(d.key)) state += tx(L" · sabit", L" · pinned");
         if (Muted(d.key)) state += tx(L" · sessiz", L" · muted");
         Text(g, state, df, t.sub, RectF(c.x + S(44), y + S(32), c.w - S(80), S(16)));
         Text(g, open ? L"\uE70E" : L"\uE70D", chevron, t.sub, RectF(c.x + c.w - S(24), y, S(24), S(headH)),
@@ -640,6 +645,9 @@ float PageDevices(Graphics &g, const Theme &t, const Fonts &f, const Values &v, 
             ry += S(optH);
             label(tx(L"Görev çubuğunda göster", L"Show on the taskbar"));
             Toggle(c, c.x + c.w, ry + S(optH / 2), !HiddenOnTaskbar(d.key), kActShow, arg, optH);
+            ry += S(optH);
+            label(tx(L"Bağlı değilken de göster", L"Keep when disconnected"));
+            Toggle(c, c.x + c.w, ry + S(optH / 2), Pinned(d.key), kActPin, arg, optH);
             ry += S(optH);
             label(tx(L"Bu cihaz için bildirimler", L"Notifications for this device"));
             Toggle(c, c.x + c.w, ry + S(optH / 2), !Muted(d.key), kActMute, arg, optH);
@@ -1076,7 +1084,7 @@ void ResetAll()
                                  L"The battery history, the language and \"Start with Windows\" are kept.");
     if (MessageBoxW(g_wnd, text.c_str(), L"Phevy Battery", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES) return;
     const Values old = Load();
-    for (const wchar_t *sub : {kHiddenKey, kNamesKey, kMutedKey, kLowKey}) RegDeleteKeyW(HKEY_CURRENT_USER, sub);
+    for (const wchar_t *sub : {kHiddenKey, kNamesKey, kMutedKey, kLowKey, kPinKey}) RegDeleteKeyW(HKEY_CURRENT_USER, sub);
     Values v;
     v.language = old.language;
     v.autostart = old.autostart;
@@ -1145,6 +1153,9 @@ void Activate(const Hot &h)
         return;
     case kActShow:
         if (devOk) SetHiddenOnTaskbar(g_devices[dev].key, !HiddenOnTaskbar(g_devices[dev].key));
+        break;
+    case kActPin:
+        if (devOk) SetPinned(g_devices[dev].key, !Pinned(g_devices[dev].key));
         break;
     case kActMute:
         if (devOk) SetMuted(g_devices[dev].key, !Muted(g_devices[dev].key));

@@ -360,7 +360,7 @@ void SetItems(const std::vector<Item> &items)
     bool same = items.size() == g_items.size();
     for (size_t i = 0; same && i < items.size(); ++i)
         same = items[i].kind == g_items[i].kind && items[i].percent == g_items[i].percent &&
-               items[i].charging == g_items[i].charging && items[i].asleep == g_items[i].asleep;
+               items[i].charging == g_items[i].charging && items[i].asleep == g_items[i].asleep && items[i].off == g_items[i].off;
     if (!same) g_dirty = true;
     g_items = items;
     if (g_hoverIdx >= (int)items.size()) g_hoverIdx = -1;

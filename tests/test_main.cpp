@@ -229,7 +229,38 @@ static void TestHistoryAsleepGrace()
         CHECK(d.lastSeen == t0 + 4000, "lastSeen after reload: %lld", (long long)(d.lastSeen - t0));
         st.Record({}, t0 + 4300, true);
         CHECK(d.info.connected && d.info.asleep, "asleep after reload, not disconnected");
+        st.Reconnect("m", t0 + 4400); // woke up (mouse input)
+        CHECK(d.info.connected && !d.info.asleep && !d.samples.back().asleep, "a woken device is awake at once");
     }
+}
+
+// A Bluetooth headset missing from complete polls (Bluetooth turned off) is disconnected, never dimmed
+// as asleep.
+static void TestBluetoothHeadsetGone()
+{
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring dir = std::wstring(tmp) + L"phevy_test_btgone";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    DeleteFileW((dir + L"\\devices.tsv").c_str());
+    history::Store st(dir);
+    st.Load(kStart);
+    const int64_t t0 = kStart + 1000000 + (GetTickCount64() % 1000) * 1000; // fresh times: old files do not matter
+    DeviceReading pods{"bt:{TEST}", "AirPods", "headset", "Bluetooth"};
+    pods.percent = 70;
+    st.Record({pods}, t0, true);
+    auto &d = st.Devices()["bt:{TEST}"];
+    bool confirm = st.Record({}, t0 + 300, true);
+    CHECK(confirm && d.info.connected, "first miss must ask for confirmation");
+    st.Record({}, t0 + 330, true);
+    CHECK(!d.info.connected && !d.info.asleep, "a missing Bluetooth headset is disconnected, not asleep");
+    CHECK(!d.samples.back().connected, "disconnected sample expected");
+    // The fast Bluetooth check needs no confirmation.
+    st.Record({pods}, t0 + 400, true);
+    st.Disconnect("bt:{TEST}", t0 + 401);
+    CHECK(!d.info.connected && !d.samples.back().connected, "Disconnect applies at once");
+    st.Reconnect("bt:{TEST}", t0 + 402);
+    CHECK(d.info.connected && d.samples.back().connected && d.samples.back().percent == 70, "Reconnect keeps the level");
 }
 
 // The engine sometimes cannot read a device in use (busy PC) and reports it "asleep, -1%": one such
@@ -532,6 +563,7 @@ int main()
     TestDoubtAfterRestart();
     TestDoubtfulReading();
     TestHistoryAsleepGrace();
+    TestBluetoothHeadsetGone();
     TestSteadyDevice();
     TestCoarseLevels();
     TestWear();

@@ -21,12 +21,13 @@ namespace {
 const wchar_t kClass[] = L"PhevyBatteryHoverCard";
 constexpr UINT_PTR kTimerDelay = 1, kTimerFade = 2;
 constexpr UINT kDelayMs = 350;
-constexpr int kFadeSteps = 7; // x 15 ms
+constexpr int kFadeSteps = 11;   // x 15 ms
+constexpr float kRise = 8;       // DIPs the card floats up (or down) while fading in
 
 // Layout in DIPs.
 constexpr float kShadow = 14; // transparent margin around the card for the shadow
 constexpr float kCardW = 320, kPad = 16;
-constexpr float kChartTop = 234, kChartH = 74, kCardH = 348;
+constexpr float kChartTop = 250, kChartH = 56, kCardH = 340;
 
 HINSTANCE g_inst = nullptr;
 HWND g_wnd = nullptr;
@@ -44,6 +45,7 @@ HBITMAP g_dib = nullptr;
 HGDIOBJ g_oldBmp = nullptr;
 SIZE g_size{};
 POINT g_pos{};
+bool g_above = true; // the card sits above its anchor (taskbar at the bottom)
 
 float S(float v) { return v * g_scale; }
 
@@ -73,125 +75,33 @@ std::wstring StatusChip(const panel::Row &r, Color &c, const Theme &t)
     return tx(L"İyi durumda", L"Good");
 }
 
-void Tile(Graphics &g, const Theme &t, const Fonts &f, const RectF &r, const std::wstring &label,
-          const std::wstring &value, const Color &valueColor)
+void Tile(Graphics &g, const Theme &t, const Fonts &f, const RectF &r, const wchar_t *icon,
+          const std::wstring &label, const std::wstring &value, const Color &valueColor)
 {
-    FillRound(g, r, S(8), WithAlpha(t.text, 12));
-    Font lf(&f.ui, S(11), FontStyleRegular, UnitPixel);
-    Text(g, label, lf, t.sub, RectF(r.X + S(10), r.Y + S(8), r.Width - S(16), S(15)));
-    // Shrink the value until it fits ("≈ 6 sa 20 dk" in a narrow tile) instead of cutting it off.
-    float avail = r.Width - S(16), size = 14;
-    while (size > 11)
-    {
-        Font probe(&f.semi, S(size), FontStyleRegular, UnitPixel);
-        if (TextWidth(g, value, probe) <= avail) break;
-        size -= 0.5f;
-    }
-    Font vf(&f.semi, S(size), FontStyleRegular, UnitPixel);
-    Text(g, value, vf, valueColor, RectF(r.X + S(10), r.Y + S(25), r.Width - S(12), S(19)), StringAlignmentNear,
-         StringAlignmentCenter);
+    FillRound(g, r, S(10), WithAlpha(t.text, 11));
+    Font glyph(&f.icons, S(13), FontStyleRegular, UnitPixel);
+    Text(g, icon, glyph, valueColor, RectF(r.X + S(10), r.Y, S(18), r.Height), StringAlignmentCenter,
+         StringAlignmentCenter, false);
+    Font lf(&f.ui, S(10.5f), FontStyleRegular, UnitPixel);
+    Text(g, label, lf, t.sub, RectF(r.X + S(36), r.Y + S(6), r.Width - S(40), S(14)));
+    Font vf(&f.semi, S(13.5f), FontStyleRegular, UnitPixel);
+    Text(g, value, vf, valueColor, RectF(r.X + S(36), r.Y + S(21), r.Width - S(40), S(18)));
 }
 
 void DrawChart(Graphics &g, const Theme &t, const Fonts &f, const RectF &area, Color lc)
 {
-    const int64_t span = 24 * 3600, now = g_now, from = now - span;
     Font small(&f.ui, S(10.5f), FontStyleRegular, UnitPixel);
-
-    // Grid: 100 / 50 / 0 with labels on the left.
-    const float labelW = S(24);
-    RectF a(area.X + labelW, area.Y, area.Width - labelW, area.Height);
-    Pen grid(WithAlpha(t.text, 26), 1);
-    float dash[] = {3, 3};
-    grid.SetDashPattern(dash, 2);
-    const int levels[] = {100, 50, 0};
-    for (int lv : levels)
-    {
-        float y = a.Y + a.Height * (1 - lv / 100.0f);
-        g.DrawLine(&grid, a.X, y, a.X + a.Width, y);
-        Text(g, std::to_wstring(lv), small, WithAlpha(t.sub, 200), RectF(area.X, y - S(7), labelW - S(6), S(14)),
-             StringAlignmentFar, StringAlignmentCenter);
-    }
-
-    auto X = [&](int64_t ts) { return a.X + (float)(ts - from) / span * a.Width; };
-    auto Y = [&](int p) { return a.Y + a.Height * (1 - p / 100.0f); };
-
-    // Runs of connected samples without gaps (PC off / device away).
-    struct Pt { PointF p; bool charging; };
-    std::vector<std::vector<Pt>> runs;
-    const Sample *prev = nullptr;
-    int lastBefore = -1; // level just before the window, so the line starts at the left edge
-    bool lastBeforeCharging = false;
-    for (const Sample &s : g_row.spark)
-    {
-        if (s.percent < 0 || !s.connected)
-        {
-            prev = nullptr;
-            continue;
-        }
-        if (s.t < from)
-        {
-            lastBefore = s.percent;
-            lastBeforeCharging = s.charging;
-            prev = &s;
-            continue;
-        }
-        bool fresh = runs.empty() || !prev || s.t - prev->t > analytics::kGapMaxSec || prev->t < from;
-        if (fresh) runs.emplace_back();
-        if (runs.back().empty() && prev && prev->t < from && s.t - prev->t <= analytics::kGapMaxSec && lastBefore >= 0)
-            runs.back().push_back({PointF(a.X, Y(lastBefore)), lastBeforeCharging});
-        runs.back().push_back({PointF(X(s.t), Y(s.percent)), s.charging});
-        prev = &s;
-    }
-    bool live = g_row.info.connected && !g_row.spark.empty() && now - g_row.spark.back().t <= analytics::kGapMaxSec;
-    if (live && runs.empty() && g_row.spark.back().percent >= 0) // steady all day: one flat run
-    {
-        runs.emplace_back();
-        runs.back().push_back({PointF(std::max(a.X, X(g_row.spark.back().t)), Y(g_row.spark.back().percent)),
-                               g_row.spark.back().charging});
-    }
-    if (live && !runs.empty())
-        runs.back().push_back({PointF(X(now), runs.back().back().p.Y), g_row.spark.back().charging});
-
-    // Area under the line, fading out downwards.
-    LinearGradientBrush areaBrush(PointF(0, a.Y), PointF(0, a.Y + a.Height + 1), WithAlpha(lc, 90), WithAlpha(lc, 0));
-    for (auto &run : runs)
-    {
-        if (run.size() < 2) continue;
-        std::vector<PointF> poly;
-        poly.push_back(PointF(run.front().p.X, a.Y + a.Height));
-        for (auto &q : run) poly.push_back(q.p);
-        poly.push_back(PointF(run.back().p.X, a.Y + a.Height));
-        g.FillPolygon(&areaBrush, poly.data(), (INT)poly.size());
-    }
-    for (auto &run : runs)
-        for (size_t i = 1; i < run.size(); ++i)
-        {
-            Pen pen(run[i - 1].charging ? t.blue : lc, S(2));
-            pen.SetStartCap(LineCapRound);
-            pen.SetEndCap(LineCapRound);
-            g.DrawLine(&pen, run[i - 1].p, run[i].p);
-        }
-
-    // "Now" marker: a vertical hairline and a dot with a halo.
-    Pen nowLine(WithAlpha(t.text, 40), 1);
-    nowLine.SetDashPattern(dash, 2);
-    g.DrawLine(&nowLine, a.X + a.Width, a.Y, a.X + a.Width, a.Y + a.Height);
-    if (live && !runs.empty())
-    {
-        PointF p = runs.back().back().p;
-        Color dc = g_row.insight.charging ? t.blue : lc;
-        SolidBrush halo(WithAlpha(dc, 60)), dot(dc);
-        g.FillEllipse(&halo, p.X - S(6), p.Y - S(6), S(12), S(12));
-        g.FillEllipse(&dot, p.X - S(3.5f), p.Y - S(3.5f), S(7), S(7));
-    }
-    if (runs.empty())
-        Text(g, tx(L"Son 24 saatte veri yok", L"No data in the last 24 hours"), small, t.sub, a, StringAlignmentCenter, StringAlignmentCenter);
+    if (!HourBars(g, t, g_row.spark, g_row.info.connected, g_now, 24, area, S(3.5f), lc))
+        Text(g, tx(L"Son 24 saatte veri yok", L"No data in the last 24 hours"), small, t.sub, area,
+             StringAlignmentCenter, StringAlignmentCenter);
 
     // Time axis.
-    float ty = a.Y + a.Height + S(6);
-    Text(g, tx(L"24 sa önce", L"24 h ago"), small, t.sub, RectF(a.X, ty, S(90), S(14)));
-    Text(g, tx(L"12 sa", L"12 h"), small, t.sub, RectF(a.X + a.Width / 2 - S(30), ty, S(60), S(14)), StringAlignmentCenter);
-    Text(g, tx(L"Şimdi", L"Now"), small, t.sub, RectF(a.X + a.Width - S(60), ty, S(60), S(14)), StringAlignmentFar);
+    const float ty = area.Y + area.Height + S(5);
+    Text(g, tx(L"24 sa önce", L"24 h ago"), small, t.sub, RectF(area.X, ty, S(90), S(14)));
+    Text(g, tx(L"12 sa", L"12 h"), small, t.sub, RectF(area.X + area.Width / 2 - S(30), ty, S(60), S(14)),
+         StringAlignmentCenter);
+    Text(g, tx(L"Şimdi", L"Now"), small, t.sub, RectF(area.X + area.Width - S(60), ty, S(60), S(14)),
+         StringAlignmentFar);
 }
 
 void Render()
@@ -242,88 +152,100 @@ void Render()
     {
         float grow = S(i * 1.2f);
         RectF sr(card.X - grow, card.Y - grow + S(3), card.Width + 2 * grow, card.Height + 2 * grow);
-        FillRound(g, sr, S(12) + grow, Color((BYTE)(i == 1 ? 30 : 6), 0, 0, 0));
+        FillRound(g, sr, S(14) + grow, Color((BYTE)(i == 1 ? 30 : 6), 0, 0, 0));
     }
-    FillRound(g, card, S(12), t.card);
+    FillRound(g, card, S(14), t.card);
     {
         GraphicsPath border;
-        RoundRectPath(border, card, S(12));
+        RoundRectPath(border, card, S(14));
         Pen pen(t.border, 1);
         g.DrawPath(&pen, &border);
     }
-    // A thin accent line on top in the level's color.
-    {
-        GraphicsPath clip;
-        RoundRectPath(clip, card, S(12));
-        g.SetClip(&clip);
-        LinearGradientBrush accent(PointF(card.X, 0), PointF(card.X + card.Width, 0), WithAlpha(lc, 255),
-                                   WithAlpha(lc, 40));
-        g.FillRectangle(&accent, card.X, card.Y, card.Width, S(3));
-        g.ResetClip();
-    }
-
     const float x0 = card.X + S(kPad), w = card.Width - S(2 * kPad);
     auto Y = [&](float dip) { return card.Y + S(dip); };
 
-    // Header: icon, name, connection.
-    RectF ic(x0, Y(16), S(36), S(36));
-    SolidBrush icBg(WithAlpha(lc, 46));
-    g.FillEllipse(&icBg, ic);
-    Font glyph(&f.icons, S(17), FontStyleRegular, UnitPixel);
-    Text(g, KindGlyph(r.info.kind), glyph, lc, ic, StringAlignmentCenter, StringAlignmentCenter);
-    Font name(&f.semi, S(14.5f), FontStyleRegular, UnitPixel);
-    Font sub(&f.ui, S(12), FontStyleRegular, UnitPixel);
-    Text(g, Widen(r.info.name), name, t.text, RectF(x0 + S(48), Y(16), w - S(48), S(20)));
-    std::wstring conn = ViaText(r.info.via);
-    if (!r.info.connected) conn += L" · " + FormatAgo(g_now - r.lastSeen);
-    else conn += tx(L" · bağlı", L" · connected");
-    Text(g, conn, sub, t.sub, RectF(x0 + S(48), Y(36), w - S(48), S(17)));
+    // A soft glow in the level's color behind the gauge.
+    {
+        GraphicsPath clip;
+        RoundRectPath(clip, card, S(14));
+        g.SetClip(&clip);
+        GraphicsPath glow;
+        RectF area(card.X - S(70), card.Y - S(90), S(220), S(220));
+        glow.AddEllipse(area);
+        PathGradientBrush pg(&glow);
+        pg.SetCenterColor(WithAlpha(lc, 40));
+        Color edge = WithAlpha(lc, 0);
+        INT count = 1;
+        pg.SetSurroundColors(&edge, &count);
+        g.FillPath(&pg, &glow);
+        g.ResetClip();
+    }
 
-    // Big number and status chip.
-    Font big(&f.semi, S(36), FontStyleRegular, UnitPixel);
-    std::wstring pct = p >= 0 ? panel::PercentText(p) : L"—";
-    float pw = TextWidth(g, pct, big);
-    Text(g, pct, big, t.text, RectF(x0 - S(1), Y(62), pw + S(6), S(46)));
+    // Header: a ring gauge with the level in it; name, connection and status beside it.
+    const float d = S(68);
+    Ring(g, t, RectF(x0, Y(16), d, d), S(6), p, lc);
+    Font big(&f.semi, S(p >= 100 ? 18.0f : 21.0f), FontStyleRegular, UnitPixel);
+    Text(g, p >= 0 ? panel::PercentText(p) : L"—", big, t.text, RectF(x0, Y(16), d, d), StringAlignmentCenter,
+         StringAlignmentCenter, false);
+
+    const float nx = x0 + d + S(14), nw = w - d - S(14);
+    Font name(&f.semi, S(15), FontStyleRegular, UnitPixel);
+    Font sub(&f.ui, S(12), FontStyleRegular, UnitPixel);
+    Text(g, Widen(r.info.name), name, t.text, RectF(nx, Y(18), nw, S(20)));
+    Font glyph(&f.icons, S(12), FontStyleRegular, UnitPixel);
+    Text(g, KindGlyph(r.info.kind), glyph, t.sub, RectF(nx, Y(40), S(14), S(17)), StringAlignmentNear,
+         StringAlignmentCenter, false);
+    Text(g, ViaText(r.info.via), sub, t.sub, RectF(nx + S(19), Y(40), nw - S(19), S(17)));
     Color chipColor;
     std::wstring chip = StatusChip(r, chipColor, t);
-    Font chipFont(&f.semi, S(11.5f), FontStyleRegular, UnitPixel);
-    float cw = TextWidth(g, chip, chipFont) + S(18);
-    RectF chipRect(x0 + pw + S(12), Y(77), cw, S(22));
-    FillRound(g, chipRect, S(11), WithAlpha(chipColor, 40));
-    Text(g, chip, chipFont, chipColor, chipRect, StringAlignmentCenter, StringAlignmentCenter);
-    if (in.charging && r.info.connected)
-    {
-        Font bolt(&f.icons, S(16), FontStyleRegular, UnitPixel);
-        Text(g, L"", bolt, t.blue, RectF(x0 + w - S(20), Y(78), S(20), S(20)), StringAlignmentCenter,
-             StringAlignmentCenter);
-    }
+    Font chipFont(&f.semi, S(11), FontStyleRegular, UnitPixel);
+    RectF chipRect(nx, Y(62), TextWidth(g, chip, chipFont) + S(28), S(20));
+    FillRound(g, chipRect, S(10), WithAlpha(chipColor, 36));
+    SolidBrush dot(chipColor);
+    g.FillEllipse(&dot, chipRect.X + S(9), chipRect.Y + S(7), S(6), S(6));
+    Text(g, chip, chipFont, chipColor, RectF(chipRect.X + S(19), chipRect.Y, chipRect.Width - S(19), chipRect.Height),
+         StringAlignmentNear, StringAlignmentCenter, false);
 
-    // Level bar with a gradient fill.
-    RectF bar(x0, Y(114), w, S(8));
-    FillRound(g, bar, S(4), t.track);
-    if (p > 0)
+    // The one thing to know, full width so a long range is never cut off.
+    std::wstring title = tx(L"Kalan süre", L"Time remaining"), value = tx(L"Öğreniyor", L"Learning"), note;
+    Color valueColor = t.sub;
+    const bool charging = in.charging && r.info.connected;
+    if (!r.info.connected)
     {
-        RectF fill(bar.X, bar.Y, std::max(bar.Height, bar.Width * p / 100.0f), bar.Height);
-        GraphicsPath path;
-        RoundRectPath(path, fill, S(4));
-        LinearGradientBrush gb(PointF(fill.X, 0), PointF(fill.X + fill.Width + 1, 0), WithAlpha(lc, 150), lc);
-        g.FillPath(&gb, &path);
+        title = tx(L"Son görülme", L"Last seen");
+        value = FormatAgo(g_now - r.lastSeen);
     }
-
-    // Tiles: remaining / health / full charge.
-    float tw = (w - S(16)) / 3, ty = Y(136), th = S(50);
-    std::wstring remainLabel = in.charging ? tx(L"Dolmasına", L"Full in") : tx(L"Kalan", L"Remaining");
-    std::wstring remain = tx(L"Öğreniyor", L"Learning");
-    Color remainColor = t.sub;
-    if (in.charging && r.info.connected)
+    else if (charging)
     {
-        if (in.percent >= 100) remain = tx(L"Doldu", L"Full"), remainColor = t.blue;
-        else if (in.toFullHours > 0) remain = L"≈ " + FormatHours(in.toFullHours), remainColor = t.text;
+        title = tx(L"Dolmasına", L"Full in");
+        if (in.percent >= 100) value = tx(L"Doldu", L"Full"), valueColor = t.blue;
+        else if (in.toFullHours > 0) value = L"≈ " + FormatHours(in.toFullHours), valueColor = t.text;
     }
     else if (in.remainingHours > 0)
-        remain = FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi), remainColor = t.text;
-    Tile(g, t, f, RectF(x0, ty, tw, th), remainLabel, remain, remainColor);
+    {
+        value = FormatHoursRange(in.remainingHoursLo, in.remainingHoursHi);
+        valueColor = t.text;
+        if (in.emptyAt > 0 && in.emptyAtLo > 0 && in.emptyAtHi > 0)
+            note = tx(L"Biter: ", L"Runs out: ") + FormatWhenRange(in.emptyAtLo, in.emptyAtHi, g_now);
+        else if (in.emptyAt > 0)
+            note = tx(L"Biter: ", L"Runs out: ") + FormatWhen(in.emptyAt, g_now);
+        else if (in.remainingDays > 0)
+            note = tx(L"Bu tempoyla ≈ ", L"At this pace ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
+    }
+    else
+        note = tx(L"Tahminler kullandıkça netleşir", L"Predictions improve as you use it");
 
+    RectF hero(x0, Y(96), w, S(70));
+    FillRound(g, hero, S(10), WithAlpha(t.text, 11));
+    Font lf(&f.ui, S(11), FontStyleRegular, UnitPixel);
+    Text(g, title, lf, t.sub, RectF(x0 + S(12), Y(103), w - S(24), S(15)));
+    Font hv(&f.semi, S(19), FontStyleRegular, UnitPixel);
+    Text(g, value, hv, valueColor, RectF(x0 + S(12), Y(119), w - S(24), S(25)));
+    Font nf(&f.ui, S(11), FontStyleRegular, UnitPixel);
+    Text(g, note, nf, t.sub, RectF(x0 + S(12), Y(145), w - S(24), S(15)));
+
+    // Two tiles: health and full charge.
+    const float tw = (w - S(8)) / 2;
     std::wstring health;
     Color healthColor = t.sub;
     if (in.healthPct >= 0)
@@ -334,45 +256,17 @@ void Render()
     else
         health = std::to_wstring(in.healthSegments) + L"/" + std::to_wstring(analytics::kHealthMinSegments) +
                  tx(L" şarj", L" charges");
-    Tile(g, t, f, RectF(x0 + tw + S(8), ty, tw, th), tx(L"Pil sağlığı", L"Battery health"), health, healthColor);
-
-    Tile(g, t, f, RectF(x0 + 2 * (tw + S(8)), ty, tw, th), tx(L"Tam şarj", L"Full charge"),
+    Tile(g, t, f, RectF(x0, Y(174), tw, S(44)), L"\uEB51", tx(L"Pil sağlığı", L"Battery health"), health, healthColor);
+    Tile(g, t, f, RectF(x0 + tw + S(8), Y(174), tw, S(44)), L"\uE945", tx(L"Tam şarj", L"Full charge"),
          in.fullChargeHours > 0 ? L"≈ " + FormatHours(in.fullChargeHours) : std::wstring(L"—"),
          in.fullChargeHours > 0 ? t.text : t.sub);
 
-    // One line of context under the tiles.
-    std::wstring note;
-    if (!in.charging && in.emptyAt > 0 && in.emptyAtLo > 0 && in.emptyAtHi > 0)
-        note = tx(L"Tahmini bitiş: ", L"Runs out: ") + FormatWhenRange(in.emptyAtLo, in.emptyAtHi, g_now);
-    else if (!in.charging && in.emptyAt > 0)
-        note = tx(L"Tahmini bitiş: ", L"Runs out: ") + FormatWhen(in.emptyAt, g_now);
-    else if (!in.charging && in.remainingDays > 0)
-        note = tx(L"Bu tempoyla ≈ ", L"At this pace it lasts ≈ ") + FormatDays(in.remainingDays) + tx(L" yeter", L"");
-    if (in.cycles >= 0.1 && note.size() < 30) // the end time comes first; cycles only when there is room
-        note += (note.empty() ? L"" : L" · ") + FormatDecimal(in.cycles, 1) + tx(L" şarj döngüsü", L" charge cycles");
-    if (note.empty())
-        note = in.healthPct < 0 ? tx(L"Tahminler kullandıkça netleşir", L"Predictions improve as you use it") : L"";
-    Text(g, note, sub, t.sub, RectF(x0, Y(194), w, S(17)));
-
     // Chart.
     Font section(&f.semi, S(12), FontStyleRegular, UnitPixel);
-    Text(g, tx(L"Son 24 saat", L"Last 24 hours"), section, t.sub, RectF(x0, Y(214), w / 2, S(16)));
-    {
-        // legend: level and charging
-        Font lg(&f.ui, S(10.5f), FontStyleRegular, UnitPixel);
-        float lx = x0 + w;
-        std::wstring chargeWord = tx(L"şarj", L"charging"), levelWord = tx(L"seviye", L"level");
-        float wch = TextWidth(g, chargeWord, lg);
-        lx -= wch;
-        Text(g, chargeWord, lg, t.sub, RectF(lx, Y(215), wch + S(2), S(14)));
-        SolidBrush b1(t.blue);
-        g.FillEllipse(&b1, lx - S(10), Y(219.5f), S(6), S(6));
-        float wlv = TextWidth(g, levelWord, lg);
-        lx -= S(18) + wlv;
-        Text(g, levelWord, lg, t.sub, RectF(lx, Y(215), wlv + S(2), S(14)));
-        SolidBrush b2(chartColor);
-        g.FillEllipse(&b2, lx - S(10), Y(219.5f), S(6), S(6));
-    }
+    Text(g, tx(L"Son 24 saat", L"Last 24 hours"), section, t.sub, RectF(x0, Y(228), w / 2, S(16)));
+    if (in.cycles >= 0.1)
+        Text(g, FormatDecimal(in.cycles, 1) + tx(L" şarj döngüsü", L" charge cycles"), nf, t.sub,
+             RectF(x0 + w / 2, Y(229), w / 2, S(15)), StringAlignmentFar);
     DrawChart(g, t, f, RectF(x0, Y(kChartTop), w, S(kChartH)), chartColor);
 }
 
@@ -381,7 +275,10 @@ void Present(BYTE alpha)
     if (!g_mem) return;
     POINT src{0, 0};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA};
-    UpdateLayeredWindow(g_wnd, nullptr, &g_pos, &g_size, g_mem, &src, 0, &blend, ULW_ALPHA);
+    // Floats into place from the taskbar side as it fades in.
+    POINT at = g_pos;
+    at.y += (LONG)std::lround((g_above ? 1 : -1) * S(kRise) * (1 - alpha / 255.0f));
+    UpdateLayeredWindow(g_wnd, nullptr, &at, &g_size, g_mem, &src, 0, &blend, ULW_ALPHA);
 }
 
 void ComputePosition()
@@ -398,7 +295,8 @@ void ComputePosition()
     int m = (int)S(kShadow), gap = (int)S(8);
     int x = std::clamp<int>(c.x - W / 2, wa.left + gap - m, wa.right - gap - W + m);
     int y;
-    if (g_anchor.top >= wa.bottom - 2) y = g_anchor.top - gap - H + m; // taskbar at the bottom
+    g_above = g_anchor.top >= wa.bottom - 2;
+    if (g_above) y = g_anchor.top - gap - H + m; // taskbar at the bottom
     else y = g_anchor.bottom + gap - m;                                // taskbar at the top
     g_pos = POINT{x, y};
 }
@@ -442,7 +340,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             ++g_fade;
             // ease-out
             float k = std::min(1.0f, g_fade / (float)kFadeSteps);
-            Present((BYTE)(255 * (1 - (1 - k) * (1 - k))));
+            Present((BYTE)(255 * (1 - (1 - k) * (1 - k) * (1 - k))));
             if (g_fade >= kFadeSteps) KillTimer(hwnd, kTimerFade);
         }
         return 0;

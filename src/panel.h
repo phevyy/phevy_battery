@@ -1,6 +1,6 @@
 #pragma once
 // The pop-up panel shown when the tray icon is clicked: one card per device with its level,
-// remaining-time prediction, battery health and a 48-hour sparkline.
+// remaining time, battery health and the last 48 hours as bars.
 #include <windows.h>
 
 #include <cstdint>
@@ -33,8 +33,6 @@ struct Model
 
 // Wording shared with the hover card.
 std::wstring PercentText(int p);            // "%50" or "50%" (settings)
-std::wstring PredictionText(const Row &r);  // "≈ 5 sa kullanım · ≈ 2 gün yeter" / "Dolmasına ≈ 40 dk"
-std::wstring HealthText(const Row &r);
 
 bool Init(HINSTANCE inst); // registers the class, starts GDI+
 void Shutdown();

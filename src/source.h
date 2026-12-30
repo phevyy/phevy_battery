@@ -18,6 +18,7 @@ enum class Kind { None, HubSnapshot, Engine, Bluetooth };
 
 struct Result
 {
+    std::vector<std::string> btKeys; // the devices our own Bluetooth reader listed (quick result only)
     bool ok = false;
     Kind kind = Kind::None;
     std::vector<DeviceReading> devices;

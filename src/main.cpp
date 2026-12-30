@@ -5,6 +5,7 @@
 // priority (or none at all while BatteryHub is running), Windows "efficiency mode" (EcoQoS) for this
 // process, and no work at all while the PC sleeps.
 #include <windows.h>
+#include <cfgmgr32.h>
 #include <shellapi.h>
 #include <dbt.h>
 #include <gdiplus.h>
@@ -13,6 +14,7 @@
 #include <ctime>
 #include <map>
 #include <memory>
+#include <set>
 
 #include "analytics.h"
 #include "bluetooth.h"
@@ -48,9 +50,11 @@ constexpr UINT kTrayId = 1;
 // kTimerPoll ticks every minute: it reads BatteryHub's snapshot when BatteryHub runs (~1 ms) and runs the
 // engine when the last engine run is 5 minutes old. kTimerSoon runs the engine once (after sign-in or
 // wake-up); kTimerDevice runs it a few seconds after devices come or go (debounced).
-constexpr UINT_PTR kTimerPoll = 1, kTimerSoon = 2, kTimerDevice = 3;
+constexpr UINT_PTR kTimerPoll = 1, kTimerSoon = 2, kTimerDevice = 3, kTimerFast = 4, kTimerListen = 5;
 constexpr UINT kTickMs = 60 * 1000;
 constexpr UINT kDeviceSettleMs = 4 * 1000; // Windows needs a moment to get a headset's battery level
+constexpr UINT kListenPauseMs = 2000;      // after another mouse moved, while waiting for a sleeping one
+constexpr UINT kFastCheckMs = 500;         // what Windows itself knows (Bluetooth, USB), to react to a change at once
 constexpr int64_t kDeviceGapSec = 20;      // at least this long between two reads caused by device changes
 constexpr unsigned kEngineTimeoutMs = 45 * 1000;
 
@@ -72,6 +76,8 @@ UINT g_taskbarCreated;
 std::unique_ptr<history::Store> g_store;
 panel::Model g_model;
 bool g_demo = false;
+std::set<std::string> g_btSeen; // devices our Bluetooth reader has listed in this run
+std::set<std::string> g_usbSeen, g_unplugged; // devices whose USB receiver was seen plugged in / then pulled
 int64_t g_lastEngine = 0;     // last successful engine run
 bool g_startupDelay = false;  // waiting for the first read after sign-in
 HDEVNOTIFY g_devNotify = nullptr;
@@ -292,6 +298,8 @@ void CheckAlerts(const panel::Row &r)
 
 std::vector<settings::Device> SettingsDevices();
 
+void UpdateListening(); // for a sleeping mouse, defined with the device checks
+
 void RebuildModel(bool alerts)
 {
     int64_t now = g_demo ? g_model.now : Now();
@@ -300,7 +308,7 @@ void RebuildModel(bool alerts)
     for (auto &kv : g_store->Devices())
     {
         const history::Device &d = kv.second;
-        if (now - d.lastSeen > 30 * 86400LL) continue; // forgotten devices
+        if (now - d.lastSeen > 30 * 86400LL && !settings::Pinned(kv.first)) continue; // forgotten devices
         panel::Row r;
         r.info = d.info;
         r.lastSeen = d.lastSeen;
@@ -341,13 +349,25 @@ void RebuildModel(bool alerts)
     g_widgetKeys.clear();
     for (const auto &r : g_model.rows)
     {
-        if (!r.info.connected || r.insight.percent < 0) continue;
-        if (bar.size() < 4 && !settings::HiddenOnTaskbar(r.info.key)) // tidy taskbar; the panel lists all
+        const bool live = r.info.connected && r.insight.percent >= 0;
+        // Connected devices sort first, so pinned ones only take the places left over.
+        if (bar.size() < 4 && !settings::HiddenOnTaskbar(r.info.key) && // tidy taskbar; the panel lists all
+            (live || (!r.info.connected && settings::Pinned(r.info.key))))
         {
-            bar.push_back({r.info.kind, r.insight.percent, r.insight.charging, r.info.asleep,
-                              widget::ConnFromVia(r.info.via)});
+            widget::Item item;
+            item.kind = r.info.kind;
+            item.conn = widget::ConnFromVia(r.info.via);
+            item.off = !live;
+            if (live)
+            {
+                item.percent = r.insight.percent;
+                item.charging = r.insight.charging;
+                item.asleep = r.info.asleep;
+            }
+            bar.push_back(item);
             g_widgetKeys.push_back(r.info.key);
         }
+        if (!live) continue;
         if (lowest < 0 || r.insight.percent < lowest)
         {
             lowest = r.insight.percent;
@@ -366,6 +386,7 @@ void RebuildModel(bool alerts)
     for (const auto &r : g_model.rows)
         if (r.info.key == hovercard::Key()) hovercard::Update(r, now);
     panel::Refresh(g_panel);
+    UpdateListening();
 }
 
 // Devices for the settings window: those the panel would list.
@@ -417,6 +438,7 @@ DWORD WINAPI PollThread(LPVOID engine)
     std::vector<DeviceReading> bt = bluetooth::Read();
     auto *quick = new source::Result(engine ? source::Result() : source::ReadSnapshot());
     MergeBluetooth(quick->devices, bt);
+    for (const DeviceReading &d : bt) quick->btKeys.push_back(d.key);
     if (!bt.empty()) quick->ok = true;
     if (quick->kind == source::Kind::None) quick->kind = source::Kind::Bluetooth;
     WPARAM quickFlags = engine ? 0 : kPollFinal;
@@ -435,6 +457,112 @@ DWORD WINAPI PollThread(LPVOID engine)
     if (full->ok) MergeBluetooth(full->devices, bt);
     if (!PostMessageW(g_host, WM_POLL_DONE, kPollComplete | kPollFinal, (LPARAM)full)) delete full;
     return 0;
+}
+
+// The engine's keys for receiver devices end in the receiver's USB product id ("xenta:FA60"). A device is
+// only judged by it after that receiver has been seen plugged in, so other key forms are left alone.
+void CheckReceivers(int64_t now)
+{
+    ULONG len = 0;
+    const ULONG flags = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+    if (CM_Get_Device_ID_List_SizeW(&len, L"USB", flags) != CR_SUCCESS || len < 2) return;
+    std::wstring ids(len, L'\0');
+    if (CM_Get_Device_ID_ListW(L"USB", &ids[0], len, flags) != CR_SUCCESS) return;
+    CharUpperBuffW(&ids[0], len);
+    for (auto &kv : g_store->Devices())
+    {
+        const std::string &key = kv.first;
+        const size_t colon = key.rfind(':');
+        if (key.rfind("bt:", 0) == 0 || colon == std::string::npos || key.size() - colon != 5) continue;
+        std::wstring pid = L"&PID_" + Widen(key.substr(colon + 1));
+        CharUpperBuffW(&pid[0], (DWORD)pid.size());
+        if (ids.find(pid) != std::wstring::npos)
+        {
+            g_usbSeen.insert(key);
+            if (g_unplugged.erase(key)) g_store->Reconnect(key, now);
+        }
+        else if (g_usbSeen.count(key))
+        {
+            g_unplugged.insert(key);
+            g_store->Disconnect(key, now);
+        }
+    }
+}
+
+// A sleeping receiver mouse sends Windows no event when it wakes, only input. While one is shown asleep
+// (and only then) the app listens for mouse input; the first from that receiver wakes it on screen.
+bool g_listening = false, g_listenPaused = false;
+
+std::vector<std::string> SleepingMice()
+{
+    std::vector<std::string> keys;
+    for (const auto &kv : g_store->Devices())
+    {
+        const history::Device &d = kv.second;
+        if (d.info.kind == "mouse" && (d.info.asleep || !d.info.connected) && g_usbSeen.count(kv.first) &&
+            !g_unplugged.count(kv.first))
+            keys.push_back(kv.first);
+    }
+    return keys;
+}
+
+void Listen(bool on)
+{
+    if (on == g_listening) return;
+    RAWINPUTDEVICE mouse{1, 2, on ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, on ? g_host : nullptr};
+    if (!RegisterRawInputDevices(&mouse, 1, sizeof mouse)) return;
+    g_listening = on;
+    Log("wake: listening %d", (int)on);
+}
+
+void UpdateListening() { Listen(!g_listenPaused && !SleepingMice().empty()); }
+
+void OnMouseInput(HRAWINPUT input)
+{
+    if (!g_listening) return; // input already queued when listening stopped
+    RAWINPUTHEADER header{};
+    UINT size = sizeof header;
+    wchar_t name[256] = L"";
+    UINT chars = 256;
+    if (GetRawInputData(input, RID_HEADER, &header, &size, sizeof header) == (UINT)-1) return;
+    if (header.hDevice && (int)GetRawInputDeviceInfoW(header.hDevice, RIDI_DEVICENAME, name, &chars) > 0)
+    {
+        CharUpperBuffW(name, (DWORD)wcslen(name));
+        for (const std::string &key : SleepingMice())
+        {
+            std::wstring pid = L"PID_" + Widen(key.substr(key.rfind(':') + 1));
+            CharUpperBuffW(&pid[0], (DWORD)pid.size());
+            if (!wcsstr(name, pid.c_str())) continue;
+            Log("wake: input from %s", key.c_str());
+            g_store->Reconnect(key, Now());
+            RebuildModel(true); // stops listening when none is left asleep
+            SetTimer(g_host, kTimerDevice, kDeviceSettleMs, nullptr); // and read its level
+            return;
+        }
+    }
+    // Another mouse or the touchpad: do not be woken by every movement, look again shortly.
+    g_listenPaused = true;
+    Listen(false);
+    SetTimer(g_host, kTimerListen, kListenPauseMs, nullptr);
+}
+
+// Right after a device change, without waiting for the engine: a headset switched off, Bluetooth turned
+// off, or a receiver pulled out or plugged back in shows on the taskbar at once.
+void CheckDevices()
+{
+    const std::vector<DeviceReading> bt = bluetooth::Read();
+    const int64_t now = Now();
+    std::set<std::string> listed;
+    for (const DeviceReading &d : bt)
+    {
+        listed.insert(d.key);
+        g_btSeen.insert(d.key);
+    }
+    for (const std::string &key : g_btSeen)
+        if (!listed.count(key)) g_store->Disconnect(key, now);
+    g_store->Record(bt, now, false);
+    CheckReceivers(now);
+    RebuildModel(true);
 }
 
 // engine = true: full read by the engine (every device); false: BatteryHub's snapshot if it is running.
@@ -464,6 +592,7 @@ void OnPollDone(WPARAM flags, source::Result *r)
     }
     int64_t now = Now();
     Log("poll: result %s ok=%d devices=%d", complete ? "complete" : "quick", (int)r->ok, (int)r->devices.size());
+    g_btSeen.insert(r->btKeys.begin(), r->btKeys.end());
     if (r->ok)
     {
         // A doubtful reading (awake device suddenly asleep or gone) is checked again in 30 seconds.
@@ -478,6 +607,7 @@ void OnPollDone(WPARAM flags, source::Result *r)
     }
     else if (complete || (flags & kPollFinal && !r->error.empty())) g_lastError = r->error;
     delete r;
+    CheckReceivers(now); // a read that started before a receiver was pulled must not bring it back
     RebuildModel(true);
 }
 
@@ -601,7 +731,14 @@ void OnUpdateDownloaded(Download *d)
 // look for updates.
 void OnTick()
 {
-    StartPoll(Now() - g_lastEngine >= g_settings.pollMinutes * 60 - 5);
+    // A pinned receiver device that is off or asleep sends no Windows event when it wakes: look every
+    // minute until it does.
+    int64_t every = g_settings.pollMinutes * 60;
+    for (const auto &r : g_model.rows)
+        if ((!r.info.connected || r.info.asleep) && widget::ConnFromVia(r.info.via) != widget::Conn::Bluetooth &&
+            settings::Pinned(r.info.key))
+            every = 60;
+    StartPoll(Now() - g_lastEngine >= every - 5);
     if (g_settings.autoUpdate && Now() - RegQword(L"LastUpdateCheck") >= 86400) CheckForUpdate(false);
 }
 
@@ -883,10 +1020,15 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             KillTimer(hwnd, wp);
             if (wp == kTimerSoon) g_startupDelay = false;
-            if (g_polling && wp == kTimerDevice) SetTimer(hwnd, kTimerDevice, kDeviceSettleMs, nullptr); // try again
+            if (wp == kTimerListen) g_listenPaused = false, UpdateListening();
+            else if (wp == kTimerFast) CheckDevices();
+            else if (g_polling && wp == kTimerDevice) SetTimer(hwnd, kTimerDevice, kDeviceSettleMs, nullptr); // try again
             else StartPoll(true);
         }
         return 0;
+    case WM_INPUT:
+        OnMouseInput((HRAWINPUT)lp);
+        break; // DefWindowProc frees the input
     case WM_DEVICECHANGE:
         // A Bluetooth headset connecting, a dongle plugged in...: read again once things settle, instead of
         // waiting for the next 5-minute run. Every new event restarts the wait, so a burst is one read.
@@ -895,6 +1037,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             Log("device change 0x%04x", (unsigned)wp);
             if (!g_demo && !g_startupDelay)
             {
+                SetTimer(hwnd, kTimerFast, kFastCheckMs, nullptr);
                 const int64_t wait = std::clamp<int64_t>(g_lastEngine + kDeviceGapSec - Now(), 0, kDeviceGapSec);
                 SetTimer(hwnd, kTimerDevice, std::max(kDeviceSettleMs, (UINT)wait * 1000), nullptr);
             }

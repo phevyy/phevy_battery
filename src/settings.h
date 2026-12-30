@@ -39,6 +39,10 @@ void Save(const Values &v);
 bool HiddenOnTaskbar(const std::string &key);
 void SetHiddenOnTaskbar(const std::string &key, bool hidden);
 
+// Pinned devices stay on the taskbar, faded, while they are not connected.
+bool Pinned(const std::string &key);
+void SetPinned(const std::string &key, bool pinned);
+
 // Per-device choices: an own name (empty = the device's), no notifications, an own low-battery level (0 =
 // the general one).
 std::wstring DeviceName(const std::string &key);

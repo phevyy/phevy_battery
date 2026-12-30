@@ -4,6 +4,9 @@
 #include <gdiplus.h>
 
 #include <string>
+#include <vector>
+
+#include "model.h"
 
 namespace draw {
 
@@ -24,6 +27,15 @@ void SetThemeMode(int mode); // 0 = as the taskbar, 1 = light, 2 = dark
 Gdiplus::Color WithAlpha(const Gdiplus::Color &c, BYTE a);
 Gdiplus::Color LevelColor(const Theme &t, int percent, bool charging);
 const wchar_t *KindGlyph(const std::string &kind); // Segoe MDL2 Assets glyph for a device kind
+
+// A ring gauge: the level as an arc from 12 o'clock, on a track. `sweep` (0..1) grows it for animations.
+void Ring(Gdiplus::Graphics &g, const Theme &t, const Gdiplus::RectF &box, float stroke, int percent,
+          const Gdiplus::Color &c, float sweep = 1);
+// The last `hours` hours as one bar per hour: the level at the end of that hour, blue when it charged in it.
+// Hours without the device are a faint stub. `gap` is the space between bars. False when there is no data.
+bool HourBars(Gdiplus::Graphics &g, const Theme &t, const std::vector<Sample> &spark, bool connected,
+              int64_t now, int hours, const Gdiplus::RectF &area, float gap, const Gdiplus::Color &c,
+              float grow = 1);
 
 // A back buffer to draw a window into. It is in ordinary memory, not a screen bitmap: GDI+ reads pixels back to
 // smooth edges, which is several times slower from video memory.

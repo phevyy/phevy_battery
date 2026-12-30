@@ -55,6 +55,11 @@ public:
     bool Record(const std::vector<DeviceReading> &devices, int64_t now, bool complete);
     // Writes the current state of every connected device right now (before sleep / shutdown), so the
     // time the PC is off is never mistaken for active time.
+    // A device known to be gone right now (Bluetooth turned off): no confirmation, no asleep grace.
+    void Disconnect(const std::string &key, int64_t now);
+    // Its receiver was plugged back in, or it just woke up: shown as awake at once with the last level, until
+    // the engine reads it.
+    void Reconnect(const std::string &key, int64_t now);
     void MarkAll(int64_t now);
     // Adds history without touching disk (demo mode).
     void Inject(const DeviceReading &info, std::vector<Sample> samples);

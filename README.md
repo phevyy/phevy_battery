@@ -42,6 +42,7 @@ How many hours a full charge gives today, compared with the first days.
 <table>
 <tr>
 <td align="center" valign="top"><img src="docs/panel_en.png" alt="panel" width="330"><br><sub>The panel: every device at a glance</sub></td>
+<td align="center" valign="top"><img src="docs/card_en.png" alt="hover card" width="300"><br><sub>The card: rest the mouse on a device</sub></td>
 <td align="center" valign="top"><img src="docs/menu_en.png" alt="menu" width="260"><br><sub>The menu: levels and commands</sub></td>
 </tr>
 </table>
@@ -59,9 +60,14 @@ How many hours a full charge gives today, compared with the first days.
   optional badge on each icon shows how the device is connected (Bluetooth or USB receiver).
 
   ![widget styles](docs/styles.png)
-- 🃏 **Hover card:** rest the mouse on a device in the widget and a card fades in: a big percentage with a
-  status chip, a gradient level bar, **Remaining / Battery health / Full charge** tiles, how long it lasts
-  at your pace, charge cycles and a **last 24 hours** chart with a grid (charging in blue).
+- 🃏 **Hover card:** rest the mouse on a device in the widget and a card floats in: the level in a ring with a
+  status chip, **time remaining** with when it runs out, **battery health** and **full charge** tiles, charge
+  cycles and the **last 24 hours** as one bar per hour (charging in blue).
+- ⚡ **Connections at once:** switching Bluetooth or a headset off, or pulling a USB receiver, takes the device
+  off the taskbar right away, and plugging it back brings it back. A sleeping receiver mouse lights up again
+  on its first movement. (A mouse switched off while its receiver stays plugged in is noticed at the next
+  read.)
+- 📍 **Pinned devices:** a device you pin stays on the taskbar while it is away, faded, with "–" for the level.
 - ⏳ **Remaining-use prediction with a confidence range:** "5–6 h of use · runs out Thu 15:00". The drain rate
   combines the current charge and the device's history, each weighted by how well it is known, and the
   range (~80%) comes from how much your days differ from one another. It narrows as the app learns.
@@ -77,11 +83,13 @@ How many hours a full charge gives today, compared with the first days.
   and optional **battery care** (a reminder at 80%).
 - 📋 **Menu:** a right-click on the tray icon or the widget shows the connected devices' levels above the
   commands.
-- 📊 **Panel:** level, prediction, health and a 48-hour chart for every device.
+- 📊 **Panel:** for every device the level in a ring, the time left and when it runs out, health, full charge,
+  cycles and the last 48 hours as hourly bars.
 - ⚙️ **Settings** (tray menu > Settings or ⚙ in the panel), in five pages with keyboard support:
   *General* (language, start with Windows, updates, read interval), *Appearance* (widget style with a live
   preview, tray icon as a ring or a number, light/dark theme, percent style), *Devices* (your own name per
-  device, show on the taskbar, mute, own low-battery level), *Notifications* (each kind, sound, repeat, a
+  device, show on the taskbar, keep when disconnected, mute, own
+  low-battery level), *Notifications* (each kind, sound, repeat, a
   test button) and *About* (help and reset). Changes apply right away; settings live under
   `HKCU\Software\PhevyBattery`.
 
@@ -174,7 +182,8 @@ Staying out of the way is a core goal:
 | Memory | ~2–4 MB |
 | Bluetooth headsets | Read from Windows: ~2 ms, no radio traffic; every minute and right when they connect |
 | Dongle devices | The engine runs for a few seconds every 5 minutes (configurable): ~0.1 s of CPU, the rest is waiting |
-| When a device connects | Read ~4 s after Windows' device notification; a burst of notifications becomes one read |
+| When a device connects or leaves | Bluetooth and USB receivers: shown about 0.5 s after Windows' device notification; levels follow with the next read |
+| Waiting for a sleeping device | Mouse input is listened to only while a receiver mouse is shown asleep; a pinned receiver device that is away is read every minute |
 | Taskbar | The widget is redrawn only when a value changes and follows the taskbar layout through events (0 events when idle) |
 | Other | Windows efficiency mode (EcoQoS), no work at all while the PC sleeps, first read 60 s after sign-in |
 
@@ -336,6 +345,7 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 <table>
 <tr>
 <td align="center" valign="top"><img src="docs/panel.png" alt="panel" width="330"><br><sub>Panel: bütün cihazlar tek bakışta</sub></td>
+<td align="center" valign="top"><img src="docs/card.png" alt="cihaz kartı" width="300"><br><sub>Kart: cihazın üzerine gel</sub></td>
 <td align="center" valign="top"><img src="docs/menu.png" alt="menü" width="260"><br><sub>Menü: pil seviyeleri ve komutlar</sub></td>
 </tr>
 </table>
@@ -353,9 +363,14 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
   köşesinde cihazın nasıl bağlı olduğunu gösterir (Bluetooth ya da USB alıcı).
 
   ![widget stilleri](docs/styles.png)
-- 🃏 **Hover kartı:** widget'ta bir cihazın üzerine gelince yumuşak geçişle bir kart açılır: büyük yüzde ve
-  durum etiketi, gradyanlı pil çubuğu, **Kalan / Pil sağlığı / Tam şarj** kutucukları, bu tempoyla kaç gün
-  yeteceği, şarj döngüsü sayısı ve ızgaralı **son 24 saat** grafiği (şarj anları mavi).
+- 🃏 **Hover kartı:** widget'ta bir cihazın üzerine gelince bir kart süzülerek açılır: halka içinde yüzde ve
+  durum etiketi, ne zaman biteceğiyle birlikte **kalan süre**, **Pil sağlığı** ve **Tam şarj** kutucukları,
+  şarj döngüsü sayısı ve **son 24 saat**, saat başına bir çubukla (şarj mavi).
+- ⚡ **Anlık bağlantı:** Bluetooth'u ya da kulaklığı kapatınca, USB alıcıyı çıkarınca cihaz görev çubuğundan
+  hemen kalkar; geri takınca hemen döner. Uykudaki alıcılı mouse ilk harekette yeniden canlanır. (Alıcı
+  takılıyken kapatılan mouse bir sonraki okumada fark edilir.)
+- 📍 **Sabitlenen cihazlar:** sabitlediğin cihaz bağlı değilken de görev çubuğunda soluk olarak, yüzde yerine
+  "–" ile durur.
 - ⏳ **Güven aralıklı kalan süre tahmini:** "5–6 sa kullanım · bitiş Perşembe 15:00". Tüketim hızı, mevcut
   şarj ile cihazın geçmişinin, her birinin ne kadar güvenilir olduğuna göre ağırlıklandırılmasıyla bulunur;
   aralık (~%80) günlerinin birbirinden ne kadar farklı olduğundan hesaplanır ve öğrendikçe daralır.
@@ -371,11 +386,12 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
   bağlı **pil koruma** (%80'de hatırlatma).
 - 📋 **Menü:** tepsi simgesine ya da widget'a sağ tıklayınca komutların üstünde bağlı cihazların pil
   seviyeleri görünür.
-- 📊 **Panel:** her cihaz için seviye, tahmin, sağlık ve 48 saatlik grafik.
+- 📊 **Panel:** her cihaz için halka içinde seviye, kalan süre ve biteceği an, sağlık, tam şarj, döngü ve saatlik
+  çubuklarla son 48 saat.
 - ⚙️ **Ayarlar** (tepsi menüsü > Ayarlar ya da paneldeki ⚙), klavyeyle de kullanılabilen beş sayfa:
   *Genel* (dil, Windows ile başlatma, güncellemeler, okuma aralığı), *Görünüm* (canlı önizlemeli widget
   stili, halka ya da sayı olarak tepsi simgesi, açık/koyu tema, yüzde biçimi), *Cihazlar* (her cihaza kendi
-  adın, görev çubuğunda gösterme, susturma, cihaza özel düşük pil eşiği), *Bildirimler* (her tür ayrı, ses,
+  adın, görev çubuğunda gösterme, bağlı değilken de gösterme, susturma, cihaza özel düşük pil eşiği), *Bildirimler* (her tür ayrı, ses,
   tekrar, deneme düğmesi) ve *Hakkında* (yardım ve sıfırlama). Değişiklikler anında uygulanır; ayarlar
   `HKCU\Software\PhevyBattery` altında tutulur.
 
@@ -469,7 +485,8 @@ Uygulamanın bilgisayarı yavaşlatmaması temel hedef:
 | Bellek | ~2–4 MB |
 | Bluetooth kulaklıklar | Windows'tan okunur: ~2 ms, radyo trafiği yok; dakikada bir ve bağlanınca hemen |
 | Dongle'lı cihazlar | Motor 5 dakikada bir (ayarlanabilir) birkaç saniye çalışır; ~0,1 sn CPU, gerisi bekleme |
-| Cihaz bağlanınca | Windows cihaz bildirimiyle ~4 sn sonra okunur; art arda gelen bildirimler tek okumaya iner |
+| Cihaz bağlanınca ya da ayrılınca | Bluetooth ve USB alıcılar: Windows cihaz bildiriminden ~0,5 sn sonra görünür; yüzde bir sonraki okumayla gelir |
+| Uyuyan cihazı beklerken | Mouse girişi yalnızca alıcılı bir mouse uykuda görünürken dinlenir; bağlı olmayan sabitlenmiş alıcılı cihaz dakikada bir okunur |
 | Görev çubuğu | Widget yalnızca değer değişince çizilir ve görev çubuğundaki konum değişikliklerini olaylarla izler (boşta 0 olay) |
 | Diğer | Windows verimlilik modu (EcoQoS), uyku sırasında hiçbir iş yapılmaz, oturum açılışında ilk okuma 60 sn ertelenir |
 

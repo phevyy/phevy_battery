@@ -1,6 +1,10 @@
 #include "draw.h"
 
 #include <algorithm>
+
+#include "analytics.h"
+
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -351,6 +355,70 @@ float TextWidth(Graphics &, const std::wstring &s, const Font &f)
     SelectObject(dc, old);
     DeleteDC(dc);
     return (float)size.cx;
+}
+
+void Ring(Graphics &g, const Theme &t, const RectF &box, float stroke, int percent, const Color &c, float sweep)
+{
+    RectF r(box.X + stroke / 2, box.Y + stroke / 2, box.Width - stroke, box.Height - stroke);
+    Pen track(t.track, stroke);
+    g.DrawEllipse(&track, r);
+    const float angle = 360.0f * std::min(percent, 100) / 100.0f * sweep;
+    if (percent <= 0 || angle <= 0) return;
+    Pen arc(c, stroke);
+    arc.SetStartCap(LineCapRound);
+    arc.SetEndCap(LineCapRound);
+    g.DrawArc(&arc, r, -90, angle);
+}
+
+bool HourBars(Graphics &g, const Theme &t, const std::vector<Sample> &spark, bool connected, int64_t now, int hours,
+              const RectF &area, float gap, const Color &c, float grow)
+{
+    const int64_t from = now - hours * 3600LL;
+    std::vector<int> level(hours, -1);
+    std::vector<bool> charged(hours, false);
+    const Sample *prev = nullptr;
+    auto hold = [&](int64_t a, int64_t b, const Sample &s) { // `s` was true from a to b
+        a = std::max(a, from);
+        b = std::min(b, now - 1);
+        if (a > b) return;
+        for (int64_t h = (a - from) / 3600; h <= (b - from) / 3600; ++h)
+        {
+            level[(size_t)h] = s.percent;
+            if (s.charging) charged[(size_t)h] = true;
+        }
+    };
+    for (const Sample &s : spark)
+    {
+        if (prev && s.t - prev->t <= analytics::kGapMaxSec) hold(prev->t, s.t, *prev);
+        if (s.percent < 0 || !s.connected)
+        {
+            prev = nullptr;
+            continue;
+        }
+        hold(s.t, s.t, s);
+        prev = &s;
+    }
+    if (prev && connected && now - prev->t <= analytics::kGapMaxSec) hold(prev->t, now, *prev);
+
+    const float slot = area.Width / hours, bw = std::max(2.0f, slot - gap);
+    const float radius = std::min(bw / 2, gap), stub = std::min(3.0f, bw / 2) + 0.5f;
+    const float base = area.Y + area.Height;
+    bool any = false;
+    for (int h = 0; h < hours; ++h)
+    {
+        const float x = area.X + h * slot + (slot - bw) / 2;
+        if (level[h] < 0)
+        {
+            FillRound(g, RectF(x, base - stub, bw, stub), stub / 2, WithAlpha(t.text, 22));
+            continue;
+        }
+        any = true;
+        const float bh = std::max(stub * 1.5f, area.Height * level[h] / 100.0f * grow);
+        FillRound(g, RectF(x, area.Y, bw, area.Height), radius, WithAlpha(t.text, 10)); // the empty part
+        FillRound(g, RectF(x, base - bh, bw, bh), std::min(radius, bh / 2),
+                  WithAlpha(charged[h] ? t.blue : c, h == hours - 1 ? 255 : 165));
+    }
+    return any;
 }
 
 } // namespace draw
