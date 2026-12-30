@@ -26,7 +26,7 @@ Not only a percentage: <b>when</b> it will run out, with a confidence range.
 How many hours a full charge gives today, compared with the first days.
 </td>
 <td width="33%" align="center" valign="top">
-<h3>🪶<br>Light</h3>
+<h3>🍃<br>Light</h3>
 ~390 KB, ~2–4 MB of memory, no work while the PC sleeps.
 </td>
 </tr>
@@ -277,7 +277,7 @@ Yalnızca yüzde değil: pilin <b>ne zaman</b> biteceği, güven aralığıyla.
 Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 </td>
 <td width="33%" align="center" valign="top">
-<h3>🪶<br>Hafif</h3>
+<h3>🍃<br>Hafif</h3>
 ~390 KB, ~2–4 MB bellek, PC uyurken hiç çalışmaz.
 </td>
 </tr>
