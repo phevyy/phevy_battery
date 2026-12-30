@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <dbt.h>
+#include <gdiplus.h>
 
 #include <algorithm>
 #include <ctime>
@@ -15,6 +16,7 @@
 
 #include "analytics.h"
 #include "bluetooth.h"
+#include "draw.h"
 #include "history.h"
 #include "log.h"
 #include "hovercard.h"
@@ -128,58 +130,36 @@ void EnableEcoQoS()
 
 // ---- tray icon ------------------------------------------------------------------------------------------
 
-// A battery drawn in pixels: outline, nub and a fill in the level's color. Alpha is set per pixel so it
-// looks right on light and dark taskbars.
-HICON MakeBatteryIcon(int percent, bool charging)
+// The logo (scripts/make_icon.py): a "P" whose bowl is a ring gauge, filled to the level in the level's
+// color. The dark tile keeps it readable on light and dark taskbars. Coordinates are on a 1024 grid.
+HICON MakeLogoIcon(int percent, bool charging)
 {
+    using namespace Gdiplus;
     int s = GetSystemMetrics(SM_CXSMICON);
-    BITMAPV5HEADER bh{};
-    bh.bV5Size = sizeof bh;
-    bh.bV5Width = s;
-    bh.bV5Height = -s;
-    bh.bV5Planes = 1;
-    bh.bV5BitCount = 32;
-    bh.bV5Compression = BI_BITFIELDS;
-    bh.bV5RedMask = 0x00FF0000;
-    bh.bV5GreenMask = 0x0000FF00;
-    bh.bV5BlueMask = 0x000000FF;
-    bh.bV5AlphaMask = 0xFF000000;
-    void *bits = nullptr;
-    HDC dc = GetDC(nullptr);
-    HBITMAP color = CreateDIBSection(dc, (BITMAPINFO *)&bh, DIB_RGB_COLORS, &bits, nullptr, 0);
-    ReleaseDC(nullptr, dc);
-    if (!color) return nullptr;
-    auto *px = (uint32_t *)bits;
-    std::fill(px, px + s * s, 0u);
+    Bitmap bmp(s, s, PixelFormat32bppARGB);
+    Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.ScaleTransform(s / 1024.0f, s / 1024.0f);
 
-    DWORD light = 0, size = sizeof light;
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                 L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
-    uint32_t outline = light ? 0xFF1E1E1E : 0xFFF0F0F0;
-    uint32_t fill = charging ? 0xFF4CA6FF : percent < 0 ? 0xFF909090 : percent <= 20 ? 0xFFF25F5C
-                                                                  : percent <= 40 ? 0xFFF5B83D : 0xFF3DD68C;
-    auto put = [&](int x, int y, uint32_t c) {
-        if (x >= 0 && y >= 0 && x < s && y < s) px[y * s + x] = c;
-    };
-    int t = std::max(1, s / 16);         // stroke
-    int bx0 = s / 16, bx1 = s - s / 8 - t; // body x range (nub on the right)
-    int by0 = s * 4 / 16, by1 = s - s * 4 / 16 - 1;
-    for (int y = by0; y <= by1; ++y)
-        for (int x = bx0; x <= bx1; ++x)
-            if (y < by0 + t || y > by1 - t || x < bx0 + t || x > bx1 - t) put(x, y, outline);
-    for (int y = s * 7 / 16; y <= s - s * 7 / 16 - 1; ++y)
-        for (int x = bx1 + 1; x <= bx1 + std::max(2, s / 10); ++x) put(x, y, outline);
-    int ix0 = bx0 + t + 1, ix1 = bx1 - t - 1, iy0 = by0 + t + 1, iy1 = by1 - t - 1;
-    int level = percent < 0 ? 100 : std::max(percent, 8);
-    int fx1 = ix0 + (ix1 - ix0 + 1) * level / 100 - 1;
-    for (int y = iy0; y <= iy1; ++y)
-        for (int x = ix0; x <= fx1; ++x) put(x, y, fill);
+    Color fill = charging ? Color(77, 166, 255) : percent < 0 ? Color(144, 144, 144)
+                 : percent <= 20 ? Color(242, 95, 92) : percent <= 40 ? Color(245, 184, 61) : Color(61, 214, 140);
+    float w = s <= 24 ? 150.0f : 112.0f; // thicker strokes, or the ring disappears
+    float r = 205, x = 344, cx = x + r, cy = 400;
 
-    HBITMAP mask = CreateBitmap(s, s, 1, 1, nullptr);
-    ICONINFO ii{TRUE, 0, 0, mask, color};
-    HICON icon = CreateIconIndirect(&ii);
-    DeleteObject(mask);
-    DeleteObject(color);
+    draw::FillRound(g, RectF(0, 0, 1024, 1024), 230, Color(30, 31, 35));
+    RectF ring(cx - r, cy - r, 2 * r, 2 * r);
+    Pen track(Color(66, 69, 78), w), gauge(fill, w);
+    g.DrawEllipse(&track, ring);
+    gauge.SetEndCap(LineCapRound);
+    int level = percent < 0 ? 100 : std::min(std::max(percent, 12), 100);
+    g.DrawArc(&gauge, ring, 230.0f, 2.6f * level); // clockwise, over the part the stem does not cover
+    float top = cy - r - w / 2;
+    bool low = !charging && percent >= 0 && percent <= 20; // the whole mark warns: the arc alone is tiny
+    draw::FillRound(g, RectF(x - w / 2, top, w, 896 - top), w / 2, low ? fill : Color(244, 246, 248));
+
+    HICON icon = nullptr;
+    bmp.GetHICON(&icon);
     return icon;
 }
 
@@ -190,7 +170,7 @@ void TrayAdd()
     nid.uID = kTrayId;
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     nid.uCallbackMessage = WM_TRAY;
-    nid.hIcon = g_trayIcon ? g_trayIcon : MakeBatteryIcon(-1, false);
+    nid.hIcon = g_trayIcon ? g_trayIcon : MakeLogoIcon(-1, false);
     if (!g_trayIcon) g_trayIcon = nid.hIcon;
     lstrcpynW(nid.szTip, L"Phevy Battery", ARRAYSIZE(nid.szTip));
     Shell_NotifyIconW(NIM_ADD, &nid);
@@ -200,7 +180,7 @@ void TrayAdd()
 
 void TrayUpdate(const std::wstring &tip, int percent, bool charging)
 {
-    HICON icon = MakeBatteryIcon(percent, charging);
+    HICON icon = MakeLogoIcon(percent, charging);
     NOTIFYICONDATAW nid{sizeof nid};
     nid.hWnd = g_host;
     nid.uID = kTrayId;
