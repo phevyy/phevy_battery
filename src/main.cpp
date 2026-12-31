@@ -1005,6 +1005,7 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         ApplySettings();
         taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
+        taskbar::SetAllMonitors(g_settings.allMonitors);
         taskbar::SetEnabled(g_settings.taskbar); // also repaints it (percent style, hidden devices)
         RebuildModel(false);
         return 0;
@@ -1076,6 +1077,9 @@ LRESULT CALLBACK HostProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION:
         if (wp && !g_demo) g_store->MarkAll(Now());
+        return 0;
+    case WM_DISPLAYCHANGE: // a monitor came or went: its taskbar with it
+        taskbar::SetEnabled(g_settings.taskbar);
         return 0;
     case WM_SETTINGCHANGE:
         if (lp && lstrcmpW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) // theme: redraw icon and widget
@@ -1167,6 +1171,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
     settings::Init(inst, g_host, WM_SETTINGS_CHANGED);
     taskbar::Init(inst, g_host, WM_WIDGET_CLICK, WM_WIDGET_HOVER);
     taskbar::SetLook((widget::Style)g_settings.widgetStyle, g_settings.connBadge);
+    taskbar::SetAllMonitors(g_settings.allMonitors);
     taskbar::SetEnabled(g_settings.taskbar);
 
     if (g_demo) LoadDemo();

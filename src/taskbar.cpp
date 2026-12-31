@@ -4,6 +4,7 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 #include "draw.h"
@@ -19,33 +20,46 @@ namespace taskbar {
 namespace {
 
 const wchar_t kClass[] = L"PhevyBatteryTaskbar";
-constexpr UINT_PTR kTimer = 1;
-// The layout is followed through location-change events of the taskbar's own windows (instant, and no
-// wake-ups while nothing moves); the timer is only a fallback for anything the events miss.
+// The main monitor's taskbar and the one every other monitor gets. A test can point these at stand-ins.
+#ifndef PHEVY_TRAY_CLASS
+#define PHEVY_TRAY_CLASS L"Shell_TrayWnd"
+#define PHEVY_TRAY2_CLASS L"Shell_SecondaryTrayWnd"
+#endif
+// The layout is followed through location-change events of the taskbars' own windows (instant, and no
+// wake-ups while nothing moves); the timer is only a fallback for anything the events miss, and it notices a
+// monitor being plugged in or out.
 constexpr UINT kTickMs = 5000;
+
+// One per taskbar.
+struct Bar
+{
+    HWND tray = nullptr;
+    bool primary = false;
+    HWND wnd = nullptr;
+    HWND rebar = nullptr;    // the task list band we narrowed (Windows 10)
+    int rebarRight = 0;      // its right edge before we narrowed it (taskbar client coordinates)
+    HWND watch[3] = {};      // windows whose moves re-place the widget: notification area or clock, task list, BatteryHub
+    std::vector<std::pair<float, float>> spans; // each item's x range in the widget (pixels)
+    float scale = 1;         // of its monitor
+    SIZE painted{};
+    int hoverIdx = -1;       // device under the mouse, -1 = none
+    bool dirty = true;
+};
 
 HINSTANCE g_inst = nullptr;
 HWND g_owner = nullptr;
 UINT g_clickMsg = 0;
 UINT g_hoverMsg = 0;
-HWND g_wnd = nullptr;
 bool g_enabled = true;
-int g_hoverIdx = -1;      // device under the mouse, -1 = none
-bool g_dirty = true;
+bool g_allMonitors = true;
+std::vector<std::unique_ptr<Bar>> g_bars;
+Bar *g_active = nullptr;     // the widget last used: the panel and the hover card open next to it
 std::vector<Item> g_items;
-std::vector<std::pair<float, float>> g_spans; // each item's x range in the widget (pixels)
-float g_scale = 1;
-SIZE g_painted{};
-HWND g_rebar = nullptr;   // the task list band we narrowed (Windows 10)
-HWINEVENTHOOK g_hook = nullptr;
-HWND g_watch[3] = {};     // windows whose moves re-place the widget: notification area, task list, BatteryHub
+std::vector<std::pair<DWORD, HWINEVENTHOOK>> g_hooks; // one per taskbar thread
+UINT_PTR g_timer = 0;
 bool g_placing = false;
 unsigned g_events = 0, g_matched = 0; // for the --log statistics
-int g_rebarRight = 0;     // its right edge before we narrowed it (taskbar client coordinates)
 
-float S(float v) { return v * g_scale; }
-
-HWND Tray() { return FindWindowW(L"Shell_TrayWnd", nullptr); }
 
 RECT ChildRect(HWND child, HWND parent)
 {
@@ -57,21 +71,21 @@ RECT ChildRect(HWND child, HWND parent)
 
 widget::Look g_look;
 
-widget::Look CurrentLook()
+widget::Look CurrentLook(const Bar &bar)
 {
     widget::Look l = g_look;
     l.light = widget::LightTaskbar();
-    l.scale = g_scale;
+    l.scale = bar.scale;
     return l;
 }
 
 // The taskbar's color under the widget, for blending text with ClearType: the median of the widget's second pixel
 // row on screen (the widget is all but transparent there, and no item reaches it).
-COLORREF TaskbarColor(bool light)
+COLORREF TaskbarColor(HWND wnd, bool light)
 {
     COLORREF fallback = light ? RGB(238, 238, 238) : RGB(16, 16, 16);
     RECT r;
-    if (!g_wnd || !IsWindowVisible(g_wnd) || !GetWindowRect(g_wnd, &r) || r.right - r.left < 4 || r.bottom - r.top < 4)
+    if (!wnd || !IsWindowVisible(wnd) || !GetWindowRect(wnd, &r) || r.right - r.left < 4 || r.bottom - r.top < 4)
         return fallback;
     const int w = r.right - r.left;
     BITMAPINFO bi{};
@@ -111,10 +125,10 @@ COLORREF TaskbarColor(bool light)
     return out;
 }
 
-void Paint(int W, int H, const widget::Layout &layout)
+void Paint(Bar &bar, int W, int H, const widget::Layout &layout)
 {
-    const widget::Look look = CurrentLook();
-    const COLORREF behind = TaskbarColor(look.light);
+    const widget::Look look = CurrentLook(bar);
+    const COLORREF behind = TaskbarColor(bar.wnd, look.light);
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = W;
@@ -138,199 +152,286 @@ void Paint(int W, int H, const widget::Layout &layout)
         // Alpha 1 everywhere so the whole widget takes clicks.
         g.Clear(Color(1, 0, 0, 0));
         draw::LayeredTarget text(bits, W, H, behind, false); // grayscale, like the clock beside it
-        widget::Draw(g, g_items, look, layout, (float)H, g_hoverIdx);
+        widget::Draw(g, g_items, look, layout, (float)H, bar.hoverIdx);
     }
     POINT src{0, 0};
     SIZE size{W, H};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(g_wnd, nullptr, nullptr, &size, mem, &src, 0, &blend, ULW_ALPHA);
+    UpdateLayeredWindow(bar.wnd, nullptr, nullptr, &size, mem, &src, 0, &blend, ULW_ALPHA);
     SelectObject(mem, old);
     DeleteObject(dib);
     DeleteDC(mem);
-    g_painted = size;
-    g_dirty = false;
+    bar.painted = size;
+    bar.dirty = false;
     // Drawing pulls in GDI+ pages that are not needed until the next change (minutes away): give them back.
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 
-void RestoreTaskList()
+void RestoreTaskList(Bar &bar)
 {
-    if (g_rebar && IsWindow(g_rebar))
+    if (bar.rebar && IsWindow(bar.rebar))
     {
-        HWND tray = GetParent(g_rebar);
-        RECT r = ChildRect(g_rebar, tray);
-        if (r.right < g_rebarRight) MoveWindow(g_rebar, r.left, r.top, g_rebarRight - r.left, r.bottom - r.top, TRUE);
+        HWND tray = GetParent(bar.rebar);
+        RECT r = ChildRect(bar.rebar, tray);
+        if (r.right < bar.rebarRight) MoveWindow(bar.rebar, r.left, r.top, bar.rebarRight - r.left, r.bottom - r.top, TRUE);
     }
-    g_rebar = nullptr;
+    bar.rebar = nullptr;
 }
 
-void Unwatch();
-
-void HideWidget()
+void HideBar(Bar &bar)
 {
-    if (g_wnd && IsWindowVisible(g_wnd)) ShowWindow(g_wnd, SW_HIDE);
-    if (g_wnd) KillTimer(g_wnd, kTimer);
-    Unwatch(); // nothing to follow while hidden
-    RestoreTaskList();
+    if (bar.wnd && IsWindowVisible(bar.wnd)) ShowWindow(bar.wnd, SW_HIDE);
+    for (HWND &w : bar.watch) w = nullptr; // nothing to follow while hidden
+    RestoreTaskList(bar);
 }
 
-// Puts the widget left of the notification area (and of another battery widget that is already there),
-// narrowing the task list to make room.
-void Watch(HWND tray);
-
-void Place()
+void CreateWidget(Bar &bar)
 {
-    if (g_placing) return;
-    g_placing = true;
-    struct Done { ~Done() { g_placing = false; } } done;
-    HWND tray = Tray();
-    if (!g_wnd || !tray || GetParent(g_wnd) != tray) return;
+    if (bar.wnd || !IsWindow(bar.tray)) return;
+    bar.painted = SIZE{};
+    bar.dirty = true;
+    bar.rebar = nullptr;
+    bar.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Phevy Battery",
+                              WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 1, 1, bar.tray, nullptr, g_inst, nullptr);
+    if (bar.wnd) SetWindowLongPtrW(bar.wnd, GWLP_USERDATA, (LONG_PTR)&bar);
+}
+
+// Puts the widget left of the notification area (on other monitors: left of the clock), and left of another
+// battery widget that is already there, narrowing the task list to make room.
+void Place(Bar &bar)
+{
+    HWND tray = bar.tray;
+    if (!IsWindow(tray)) return;
+    CreateWidget(bar);
+    if (!bar.wnd || GetParent(bar.wnd) != tray) return;
     RECT tr;
     GetClientRect(tray, &tr);
     if (!g_enabled || g_items.empty() || tr.right < tr.bottom) // off, nothing to show, or vertical taskbar
     {
-        HideWidget();
+        HideBar(bar);
         return;
     }
     UINT dx = 96, dy = 96;
-    if (FAILED(GetDpiForMonitor(MonitorFromWindow(tray, MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &dx, &dy))) dx = 96;
-    if (dx / 96.0f != g_scale)
+    if (FAILED(GetDpiForMonitor(MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dx, &dy))) dx = 96;
+    if (dx / 96.0f != bar.scale)
     {
-        g_scale = dx / 96.0f;
-        g_dirty = true;
+        bar.scale = dx / 96.0f;
+        bar.dirty = true;
     }
+    auto S = [&](float v) { return v * bar.scale; };
 
-    HWND notify = FindWindowExW(tray, nullptr, L"TrayNotifyWnd", nullptr);
-    HWND rebar = FindWindowExW(tray, nullptr, L"ReBarWindow32", nullptr);
-    if (!notify)
+    HWND anchor = nullptr; // what the widget sits left of
+    int right = 0;
+    if (bar.primary)
     {
-        HideWidget();
-        return;
+        anchor = FindWindowExW(tray, nullptr, L"TrayNotifyWnd", nullptr);
+        if (!anchor)
+        {
+            HideBar(bar);
+            return;
+        }
+        right = ChildRect(anchor, tray).left;
     }
-    int right = ChildRect(notify, tray).left;
+    else
+    {
+        // Other monitors have no notification area. Windows 10 has a clock window there; Windows 11 draws its
+        // clock inside the taskbar's XAML surface, so room is left for it by width.
+        anchor = FindWindowExW(tray, nullptr, L"ClockButton", nullptr);
+        const bool xaml = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
+        if (anchor && IsWindowVisible(anchor)) right = ChildRect(anchor, tray).left;
+        else right = tr.right - (int)S(xaml ? 110.0f : 8.0f);
+    }
+    HWND rebar = FindWindowExW(tray, nullptr, bar.primary ? L"ReBarWindow32" : L"WorkerW", nullptr);
     // BatteryHub's widget sits in the same spot: stay to its left instead of fighting over it.
     HWND other = FindWindowExW(tray, nullptr, L"WirelessBatteryWidget", nullptr);
     if (other && IsWindowVisible(other)) right = std::min<int>(right, ChildRect(other, tray).left);
-    g_watch[0] = notify;
-    g_watch[1] = rebar;
-    g_watch[2] = other;
-    Watch(tray);
+    bar.watch[0] = anchor;
+    bar.watch[1] = rebar;
+    bar.watch[2] = other;
 
-    widget::Layout ms = widget::Measure(g_items, CurrentLook());
-    g_spans = ms.spans;
+    widget::Layout ms = widget::Measure(g_items, CurrentLook(bar));
+    bar.spans = ms.spans;
     int w = ms.width, h = tr.bottom - tr.top;
     int x = right - w;
     if (rebar)
     {
         RECT rr = ChildRect(rebar, tray);
-        g_rebar = rebar;
-        g_rebarRight = right; // where its right edge goes back to when the widget leaves
+        bar.rebar = rebar;
+        bar.rebarRight = right; // where its right edge goes back to when the widget leaves
         if (rr.right != x && x - rr.left > S(120)) MoveWindow(rebar, rr.left, rr.top, x - rr.left, rr.bottom - rr.top, TRUE);
     }
-    RECT cur = ChildRect(g_wnd, tray);
-    if (cur.left != x || cur.top != 0 || cur.right - cur.left != w || cur.bottom != h || !IsWindowVisible(g_wnd))
+    RECT cur = ChildRect(bar.wnd, tray);
+    if (cur.left != x || cur.top != 0 || cur.right - cur.left != w || cur.bottom != h || !IsWindowVisible(bar.wnd))
     {
-        Log("widget: place x=%d w=%d h=%d (was %ld..%ld)", x, w, h, cur.left, cur.right);
-        SetWindowPos(g_wnd, HWND_TOP, x, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        Log("widget: place %s x=%d w=%d h=%d (was %ld..%ld)", bar.primary ? "main" : "other", x, w, h, cur.left, cur.right);
+        SetWindowPos(bar.wnd, HWND_TOP, x, 0, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
-    if (g_dirty || g_painted.cx != w || g_painted.cy != h) Paint(w, h, ms);
-    SetTimer(g_wnd, kTimer, kTickMs, nullptr);
+    if (bar.dirty || bar.painted.cx != w || bar.painted.cy != h) Paint(bar, w, h, ms);
 }
+
+void Unwatch()
+{
+    for (auto &h : g_hooks) UnhookWinEvent(h.second);
+    g_hooks.clear();
+}
+
+void Refresh();
 
 void CALLBACK OnLocationChange(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG, DWORD, DWORD)
 {
     ++g_events;
     if (idObject != OBJID_WINDOW || !hwnd) return;
-    for (HWND w : g_watch)
-        if (w && hwnd == w)
-        {
-            ++g_matched;
-            Place();
-            return;
-        }
+    for (auto &bar : g_bars)
+        for (HWND w : bar->watch)
+            if (w && hwnd == w)
+            {
+                ++g_matched;
+                if (g_placing) return;
+                g_placing = true;
+                Place(*bar);
+                g_placing = false;
+                return;
+            }
 }
 
-// Location changes of the taskbar's thread, delivered to our message loop (no code runs in Explorer).
+// Location changes of the taskbars' threads, delivered to our message loop (no code runs in Explorer).
 void Watch(HWND tray)
 {
-    if (g_hook) return;
     DWORD pid = 0, tid = GetWindowThreadProcessId(tray, &pid);
-    g_hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, OnLocationChange, pid,
-                             tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    Log("widget: location hook %s", g_hook ? "on" : "FAILED");
+    for (auto &h : g_hooks)
+        if (h.first == tid) return;
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr,
+                                         OnLocationChange, pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    Log("widget: location hook %s", hook ? "on" : "FAILED");
+    if (hook) g_hooks.push_back({tid, hook});
 }
 
-void Unwatch()
+// The taskbars there are now.
+std::vector<std::pair<HWND, bool>> Trays()
 {
-    if (g_hook) UnhookWinEvent(g_hook);
-    g_hook = nullptr;
-    for (HWND &w : g_watch) w = nullptr;
+    std::vector<std::pair<HWND, bool>> out;
+    if (HWND main = FindWindowW(PHEVY_TRAY_CLASS, nullptr)) out.push_back({main, true});
+    if (g_allMonitors)
+        for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, PHEVY_TRAY2_CLASS, nullptr)) != nullptr;)
+            out.push_back({h, false});
+    return out;
 }
 
-int ItemAt(int x)
+void Remove(Bar &bar)
 {
-    for (size_t i = 0; i < g_spans.size(); ++i)
-        if (x >= g_spans[i].first && x < g_spans[i].second) return (int)i;
+    if (g_active == &bar) g_active = nullptr;
+    RestoreTaskList(bar);
+    if (bar.wnd) DestroyWindow(bar.wnd);
+    bar.wnd = nullptr;
+}
+
+void CALLBACK OnTick(HWND, UINT, UINT_PTR, DWORD)
+{
+    if (LogEnabled()) Log("widget: tick (location events so far: %u, relevant: %u)", g_events, g_matched);
+    Refresh();
+}
+
+// Matches the widgets to the taskbars and places each.
+void Refresh()
+{
+    if (g_placing || !g_inst) return;
+    g_placing = true;
+    const auto trays = Trays();
+    for (size_t i = g_bars.size(); i-- > 0;)
+    {
+        bool there = false;
+        for (const auto &t : trays) there = there || t.first == g_bars[i]->tray;
+        if (there) continue;
+        Remove(*g_bars[i]);
+        g_bars.erase(g_bars.begin() + i);
+    }
+    for (const auto &t : trays)
+    {
+        bool have = false;
+        for (const auto &b : g_bars) have = have || b->tray == t.first;
+        if (have) continue;
+        g_bars.push_back(std::make_unique<Bar>());
+        g_bars.back()->tray = t.first;
+        g_bars.back()->primary = t.second;
+    }
+    const bool shown = g_enabled && !g_items.empty();
+    for (auto &b : g_bars)
+    {
+        Place(*b);
+        if (shown && b->wnd) Watch(b->tray);
+    }
+    if (!shown) Unwatch();
+    if (shown && !g_timer) g_timer = SetTimer(nullptr, 0, kTickMs, OnTick);
+    else if (!shown && g_timer)
+    {
+        KillTimer(nullptr, g_timer);
+        g_timer = 0;
+    }
+    g_placing = false;
+}
+
+void MarkDirty()
+{
+    for (auto &b : g_bars) b->dirty = true;
+}
+
+int ItemAt(const Bar &bar, int x)
+{
+    for (size_t i = 0; i < bar.spans.size(); ++i)
+        if (x >= bar.spans[i].first && x < bar.spans[i].second) return (int)i;
     return -1;
 }
 
-void SetHover(int idx)
+void SetHover(Bar &bar, int idx)
 {
-    if (idx == g_hoverIdx) return;
-    Log("widget: hover %d -> %d", g_hoverIdx, idx);
-    g_hoverIdx = idx;
-    g_dirty = true;
-    Place();
+    if (idx == bar.hoverIdx) return;
+    Log("widget: hover %d -> %d", bar.hoverIdx, idx);
+    bar.hoverIdx = idx;
+    bar.dirty = true;
+    if (idx >= 0) g_active = &bar;
+    if (!g_placing)
+    {
+        g_placing = true;
+        Place(bar);
+        g_placing = false;
+    }
     PostMessageW(g_owner, g_hoverMsg, (WPARAM)(INT_PTR)idx, 0);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    Bar *bar = (Bar *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!bar) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg)
     {
-    case WM_TIMER:
-        if (LogEnabled()) Log("widget: tick (location events so far: %u, relevant: %u)", g_events, g_matched);
-        Place();
-        return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_MOUSEMOVE:
     {
         int x = (short)LOWORD(lp);
-        if (g_hoverIdx < 0)
+        if (bar->hoverIdx < 0)
         {
             TRACKMOUSEEVENT tme{sizeof tme, TME_LEAVE, hwnd, 0};
             BOOL ok = TrackMouseEvent(&tme);
-            Log("widget: mousemove x=%d item=%d spans=%d track=%d", x, ItemAt(x), (int)g_spans.size(), (int)ok);
+            Log("widget: mousemove x=%d item=%d spans=%d track=%d", x, ItemAt(*bar, x), (int)bar->spans.size(), (int)ok);
         }
-        SetHover(ItemAt(x));
+        SetHover(*bar, ItemAt(*bar, x));
         return 0;
     }
     case WM_MOUSELEAVE:
         Log("widget: mouseleave");
-        SetHover(-1);
+        SetHover(*bar, -1);
         return 0;
-    case WM_LBUTTONUP: PostMessageW(g_owner, g_clickMsg, 0, 0); return 0;
-    case WM_RBUTTONUP: PostMessageW(g_owner, g_clickMsg, 1, 0); return 0;
-    case WM_DESTROY:
-        if (hwnd == g_wnd)
-        {
-            g_wnd = nullptr;
-        }
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+        g_active = bar;
+        PostMessageW(g_owner, g_clickMsg, msg == WM_RBUTTONUP, 0);
+        return 0;
+    case WM_DESTROY: // with its taskbar, or by us
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        bar->wnd = nullptr;
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-void CreateWidget()
-{
-    HWND tray = Tray();
-    if (!tray || g_wnd) return;
-    g_painted = SIZE{};
-    g_dirty = true;
-    g_rebar = nullptr;
-    g_wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Phevy Battery",
-                            WS_CHILD | WS_CLIPSIBLINGS, 0, 0, 1, 1, tray, nullptr, g_inst, nullptr);
-    if (!g_wnd) return;
 }
 
 } // namespace
@@ -346,9 +447,7 @@ bool Init(HINSTANCE inst, HWND owner, UINT clickMsg, UINT hoverMsg)
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = kClass;
-    if (!RegisterClassExW(&wc)) return false;
-    CreateWidget();
-    return true;
+    return RegisterClassExW(&wc) != 0; // the widgets appear with the first items
 }
 
 void SetItems(const std::vector<Item> &items)
@@ -361,11 +460,11 @@ void SetItems(const std::vector<Item> &items)
     for (size_t i = 0; same && i < items.size(); ++i)
         same = items[i].kind == g_items[i].kind && items[i].percent == g_items[i].percent &&
                items[i].charging == g_items[i].charging && items[i].asleep == g_items[i].asleep && items[i].off == g_items[i].off;
-    if (!same) g_dirty = true;
+    if (!same) MarkDirty();
     g_items = items;
-    if (g_hoverIdx >= (int)items.size()) g_hoverIdx = -1;
-    if (!g_wnd) CreateWidget();
-    if (!same || !g_wnd || !IsWindowVisible(g_wnd)) Place();
+    for (auto &b : g_bars)
+        if (b->hoverIdx >= (int)items.size()) b->hoverIdx = -1;
+    Refresh();
 }
 
 void SetLook(widget::Style style, bool badge)
@@ -373,56 +472,63 @@ void SetLook(widget::Style style, bool badge)
     if (g_look.style == style && g_look.badge == badge) return;
     g_look.style = style;
     g_look.badge = badge;
-    g_dirty = true;
-    if (g_wnd) Place();
+    MarkDirty();
+    Refresh();
+}
+
+void SetAllMonitors(bool on)
+{
+    if (g_allMonitors == on) return;
+    g_allMonitors = on;
+    Refresh();
 }
 
 void SetEnabled(bool on)
 {
     g_enabled = on;
-    g_dirty = true;
-    if (!g_wnd) CreateWidget();
-    Place();
-    if (!on) HideWidget();
+    MarkDirty();
+    Refresh();
 }
 
 void OnTaskbarCreated()
 {
-    if (g_wnd && !IsWindow(g_wnd)) g_wnd = nullptr;
-    if (g_wnd && GetParent(g_wnd) != Tray())
+    Unwatch(); // the new taskbars live on other threads
+    g_active = nullptr;
+    for (auto &b : g_bars)
     {
-        DestroyWindow(g_wnd);
-        g_wnd = nullptr;
+        b->rebar = nullptr; // belonged to the old taskbar
+        Remove(*b);
     }
-    g_rebar = nullptr;
-    Unwatch(); // the new taskbar lives on another thread
-    CreateWidget();
-    g_dirty = true;
-    Place();
+    g_bars.clear();
+    Refresh();
 }
 
 void Shutdown()
 {
     Unwatch();
-    RestoreTaskList();
-    if (g_wnd) DestroyWindow(g_wnd);
-    g_wnd = nullptr;
+    if (g_timer) KillTimer(nullptr, g_timer);
+    g_timer = 0;
+    for (auto &b : g_bars) Remove(*b);
+    g_bars.clear();
 }
 
 RECT ItemScreenRect(int idx)
 {
     RECT r = ScreenRect();
-    if (IsRectEmpty(&r) || idx < 0 || idx >= (int)g_spans.size()) return r;
+    if (IsRectEmpty(&r)) return r;
+    const Bar *bar = g_active ? g_active : g_bars.front().get();
+    if (idx < 0 || idx >= (int)bar->spans.size()) return r;
     LONG left = r.left;
-    r.left = left + (LONG)g_spans[idx].first;
-    r.right = left + (LONG)g_spans[idx].second;
+    r.left = left + (LONG)bar->spans[idx].first;
+    r.right = left + (LONG)bar->spans[idx].second;
     return r;
 }
 
 RECT ScreenRect()
 {
     RECT r{};
-    if (g_wnd && IsWindowVisible(g_wnd)) GetWindowRect(g_wnd, &r);
+    const Bar *bar = g_active ? g_active : g_bars.empty() ? nullptr : g_bars.front().get();
+    if (bar && bar->wnd && IsWindowVisible(bar->wnd)) GetWindowRect(bar->wnd, &r);
     return r;
 }
 

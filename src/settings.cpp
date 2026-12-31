@@ -88,6 +88,7 @@ Values Load()
     v.autostart = AutostartOn();
     v.notify = GetDw(L"Notify", 1) != 0;
     v.taskbar = GetDw(L"Taskbar", 1) != 0;
+    v.allMonitors = GetDw(L"AllMonitors", 1) != 0;
     v.percentFirst = GetDw(L"PercentFirst", turkish ? 1 : 0) != 0;
     v.lowPercent = std::clamp((int)GetDw(L"LowPercent", 15), 5, 50);
     v.lowMinutes = std::clamp((int)GetDw(L"LowMinutes", 60), 15, 180);
@@ -111,6 +112,7 @@ void Save(const Values &v)
     SetDw(L"Language", v.language);
     SetDw(L"Notify", v.notify);
     SetDw(L"Taskbar", v.taskbar);
+    SetDw(L"AllMonitors", v.allMonitors);
     SetDw(L"PercentFirst", v.percentFirst);
     SetDw(L"LowPercent", v.lowPercent);
     SetDw(L"LowMinutes", v.lowMinutes);
@@ -191,6 +193,7 @@ enum Act
     kActAutostart,
     kActNotify,
     kActTaskbar,
+    kActAllMonitors,
     kActPercent,    // arg 0 = "%50", 1 = "50%"
     kActStyle,      // arg = widget::Style
     kActBadge,
@@ -553,12 +556,16 @@ float PageGeneral(Graphics &g, const Theme &t, const Fonts &f, const Values &v, 
 float PageAppearance(Graphics &g, const Theme &t, const Fonts &f, const Values &v, float y)
 {
     constexpr float previewH = 88;
-    y = Section(g, t, f, y, tx(L"Görev çubuğu", L"Taskbar"), S(previewH + 4 * kRowH), [&](Ctx &c, float ry) {
+    y = Section(g, t, f, y, tx(L"Görev çubuğu", L"Taskbar"), S(previewH + 5 * kRowH), [&](Ctx &c, float ry) {
         DrawPreview(g, t, f, v, RectF(c.x, ry + S(14), c.w, S(previewH - 22)));
         Separator(c, ry += S(previewH));
         RowText(c, ry, tx(L"Görev çubuğunda göster", L"Show on the taskbar"),
                 tx(L"Saatin solunda cihazlar ve yüzdeleri", L"Devices and their levels next to the clock"), S(60), L"\uE737");
         Toggle(c, c.x + c.w, ry + S(kRowH / 2), v.taskbar, kActTaskbar);
+        Separator(c, ry += S(kRowH));
+        RowText(c, ry, tx(L"Tüm monitörlerde", L"On all monitors"),
+                tx(L"Her ekranın görev çubuğunda", L"On every screen's taskbar"), S(60), L"\uE7F4");
+        Toggle(c, c.x + c.w, ry + S(kRowH / 2), v.allMonitors, kActAllMonitors);
         Separator(c, ry += S(kRowH));
         RowText(c, ry, tx(L"Stil", L"Style"), L"", S(320), L"\uE771");
         Segmented(c, c.x + c.w, ry + S(kRowH / 2),
@@ -1113,6 +1120,7 @@ void Activate(const Hot &h)
     case kActAutostart: v.autostart = !v.autostart; break;
     case kActNotify: v.notify = !v.notify; break;
     case kActTaskbar: v.taskbar = !v.taskbar; break;
+    case kActAllMonitors: v.allMonitors = !v.allMonitors; break;
     case kActPercent: v.percentFirst = h.arg == 0; break;
     case kActStyle: v.widgetStyle = std::clamp(h.arg, 0, 3); break;
     case kActBadge: v.connBadge = !v.connBadge; break;

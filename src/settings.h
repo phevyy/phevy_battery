@@ -16,6 +16,7 @@ struct Values
     bool autostart = false;   // HKCU ...\Run
     bool notify = true;       // balloon notifications
     bool taskbar = true;      // taskbar widget
+    bool allMonitors = true;  // ... on every monitor's taskbar
     bool percentFirst = true; // "%50" or "50%" (default: by language)
     int lowPercent = 15;      // low-battery notification at or below this level
     int lowMinutes = 60;      // ... or when the predicted remaining use is this short

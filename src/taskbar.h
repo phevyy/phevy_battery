@@ -1,6 +1,6 @@
 #pragma once
 // Battery levels right on the taskbar, left of the notification area: per device an icon, the percentage
-// and a thin level bar under it. A transparent (per-pixel alpha) child window of the taskbar; on Windows 10
+// and a thin level bar under it. A transparent (per-pixel alpha) child window of the taskbar, one per monitor's taskbar; on Windows 10
 // the task list is narrowed by the widget's width so app buttons never slide under it, and restored on exit.
 #include <windows.h>
 
@@ -18,6 +18,7 @@ using Item = widget::Item;
 bool Init(HINSTANCE inst, HWND owner, UINT clickMsg, UINT hoverMsg);
 void SetItems(const std::vector<Item> &items);
 void SetEnabled(bool on);
+void SetAllMonitors(bool on); // every monitor's taskbar, or the main one only
 void SetLook(widget::Style style, bool connectionBadge); // repaints when it changes
 void OnTaskbarCreated(); // Explorer restarted: the widget died with the old taskbar
 void Shutdown();         // removes the widget and gives the taskbar its space back
