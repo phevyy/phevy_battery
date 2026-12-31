@@ -110,7 +110,7 @@ How many hours a full charge gives today, compared with the first days.
 Wireless **mice, headsets, keyboards and game controllers**, on a 2.4 GHz USB dongle or Bluetooth,
 including models from **Logitech** (Lightspeed, Unifying, Bolt), **Razer**, **SteelSeries** (Arctis,
 Aerox), **Corsair** and **HyperX**. Not every model of a brand works: check the
-[supported device list](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.4/README.md#supported-devices)
+[supported device list](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.5/README.md#supported-devices)
 of the bundled engine.
 
 ## FAQ
@@ -411,7 +411,7 @@ Tam şarj bugün kaç saat yetiyor, ilk günlere göre ne durumda.
 2.4 GHz USB alıcıyla ya da Bluetooth ile bağlanan kablosuz **mouse, kulaklık, klavye ve oyun kolları**;
 **Logitech** (Lightspeed, Unifying, Bolt), **Razer**, **SteelSeries** (Arctis, Aerox), **Corsair** ve
 **HyperX** modelleri dahil. Bir markanın her modeli çalışmaz: birlikte gelen motorun
-[desteklenen cihaz listesine](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.4/README.md#supported-devices)
+[desteklenen cihaz listesine](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/v1.1.5/README.md#supported-devices)
 bakın.
 
 ## Sık sorulan sorular

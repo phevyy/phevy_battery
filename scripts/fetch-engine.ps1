@@ -2,8 +2,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\fetch-engine.ps1
 # To move to a newer engine: change $Version and $Sha256 (from the release's SHA256SUMS.txt).
 $ErrorActionPreference = 'Stop'
-$Version = '1.1.4'
-$Sha256  = '79bf48add45651fe11eaa38f097aeba5cfe369388b57779682641bfccd3e460c'
+$Version = '1.1.5'
+$Sha256  = '91e13f4748e7a8c2daece8ebd939fbecfe3c0b7d81e00a6213a8a2309d4e6b49'
 $Repo    = 'krisgfx9/Wireless-Device-Battery-Monitor'
 
 $root   = Split-Path -Parent $PSScriptRoot
