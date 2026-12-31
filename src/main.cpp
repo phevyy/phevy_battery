@@ -48,7 +48,7 @@ constexpr UINT WM_UPDATE_CHECKED = WM_APP + 7;    // lParam: update::Release*, w
 constexpr UINT WM_UPDATE_DOWNLOADED = WM_APP + 8; // lParam: Download* (installer path or error)
 constexpr UINT kTrayId = 1;
 // kTimerPoll ticks every minute: it reads BatteryHub's snapshot when BatteryHub runs (~1 ms) and runs the
-// engine when the last engine run is 5 minutes old. kTimerSoon runs the engine once (after sign-in or
+// engine when the last engine run is 5 minutes old (1 minute while a receiver device is charging or low). kTimerSoon runs the engine once (after sign-in or
 // wake-up); kTimerDevice runs it a few seconds after devices come or go (debounced).
 constexpr UINT_PTR kTimerPoll = 1, kTimerSoon = 2, kTimerDevice = 3, kTimerFast = 4, kTimerListen = 5;
 constexpr UINT kTickMs = 60 * 1000;
@@ -79,6 +79,7 @@ bool g_demo = false;
 std::set<std::string> g_btSeen; // devices our Bluetooth reader has listed in this run
 std::set<std::string> g_usbSeen, g_unplugged; // devices whose USB receiver was seen plugged in / then pulled
 int64_t g_lastEngine = 0;     // last successful engine run
+int64_t g_engineStarted = 0;  // when the last engine run began: the read interval counts from here
 bool g_startupDelay = false;  // waiting for the first read after sign-in
 HDEVNOTIFY g_devNotify = nullptr;
 bool g_polling = false;
@@ -573,6 +574,7 @@ void StartPoll(bool engine)
     g_polling = true;
     if (engine)
     {
+        g_engineStarted = Now();
         g_model.busy = true;
         panel::Refresh(g_panel);
     }
@@ -732,13 +734,27 @@ void OnUpdateDownloaded(Download *d)
 void OnTick()
 {
     // A pinned receiver device that is off or asleep sends no Windows event when it wakes: look every
-    // minute until it does.
+    // minute until it does. A receiver device that is charging or low changes what the user does next, so it
+    // is read every minute too.
     int64_t every = g_settings.pollMinutes * 60;
     for (const auto &r : g_model.rows)
-        if ((!r.info.connected || r.info.asleep) && widget::ConnFromVia(r.info.via) != widget::Conn::Bluetooth &&
-            settings::Pinned(r.info.key))
+    {
+        if (widget::ConnFromVia(r.info.via) == widget::Conn::Bluetooth) continue; // read from Windows
+        const int percent = r.insight.percent;
+        if (!r.info.connected || r.info.asleep)
+        {
+            if (settings::Pinned(r.info.key)) every = 60;
+            continue;
+        }
+        const int own = settings::DeviceLowPercent(r.info.key);
+        if (percent >= 0 && percent < 100 &&
+            (r.insight.charging || percent <= (own ? own : g_settings.lowPercent)))
             every = 60;
-    StartPoll(Now() - g_lastEngine >= every - 5);
+    }
+    // Counted from the start of the last run: a run takes ~10 s, which would otherwise cost a whole tick.
+    // After a failed run, count from the last good one so it is tried again at the next tick.
+    const int64_t since = g_lastError.empty() ? g_engineStarted : g_lastEngine;
+    StartPoll(Now() - since >= every - 5);
     if (g_settings.autoUpdate && Now() - RegQword(L"LastUpdateCheck") >= 86400) CheckForUpdate(false);
 }
 

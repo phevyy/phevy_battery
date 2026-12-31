@@ -181,7 +181,7 @@ Staying out of the way is a core goal:
 | Size | ~540 KB (without the engine) |
 | Memory | ~2–4 MB |
 | Bluetooth headsets | Read from Windows: ~2 ms, no radio traffic; every minute and right when they connect |
-| Dongle devices | The engine runs for a few seconds every 5 minutes (configurable): ~0.1 s of CPU, the rest is waiting |
+| Dongle devices | The engine runs for a few seconds every 5 minutes (configurable), every minute while such a device is charging or low: ~0.1 s of CPU, the rest is waiting |
 | When a device connects or leaves | Bluetooth and USB receivers: shown about 0.5 s after Windows' device notification; levels follow with the next read |
 | Waiting for a sleeping device | Mouse input is listened to only while a receiver mouse is shown asleep; a pinned receiver device that is away is read every minute |
 | Taskbar | The widget is redrawn only when a value changes and follows the taskbar layout through events (0 events when idle) |
@@ -484,7 +484,7 @@ Uygulamanın bilgisayarı yavaşlatmaması temel hedef:
 | Dosya boyutu | ~540 KB (motor hariç) |
 | Bellek | ~2–4 MB |
 | Bluetooth kulaklıklar | Windows'tan okunur: ~2 ms, radyo trafiği yok; dakikada bir ve bağlanınca hemen |
-| Dongle'lı cihazlar | Motor 5 dakikada bir (ayarlanabilir) birkaç saniye çalışır; ~0,1 sn CPU, gerisi bekleme |
+| Dongle'lı cihazlar | Motor 5 dakikada bir (ayarlanabilir), böyle bir cihaz şarj olurken ya da pili azken dakikada bir, birkaç saniye çalışır; ~0,1 sn CPU, gerisi bekleme |
 | Cihaz bağlanınca ya da ayrılınca | Bluetooth ve USB alıcılar: Windows cihaz bildiriminden ~0,5 sn sonra görünür; yüzde bir sonraki okumayla gelir |
 | Uyuyan cihazı beklerken | Mouse girişi yalnızca alıcılı bir mouse uykuda görünürken dinlenir; bağlı olmayan sabitlenmiş alıcılı cihaz dakikada bir okunur |
 | Görev çubuğu | Widget yalnızca değer değişince çizilir ve görev çubuğundaki konum değişikliklerini olaylarla izler (boşta 0 olay) |
